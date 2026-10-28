@@ -1,4 +1,4 @@
-package com.karthik.calorie_tracker
+package com.essenkay.foodiepal
 
 import io.flutter.embedding.android.FlutterActivity
 
