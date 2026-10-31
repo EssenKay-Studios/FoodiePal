@@ -1,319 +1,266 @@
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
 
-import 'add_food.dart';
 import 'claude.dart';
 import 'db.dart';
-import 'review.dart';
+import 'log_meal.dart';
+import 'ui.dart';
 
-const meals = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'];
+const _mealIcons = {
+  'Breakfast': Icons.free_breakfast_outlined,
+  'Lunch': Icons.lunch_dining_outlined,
+  'Dinner': Icons.dinner_dining_outlined,
+  'Snacks': Icons.cookie_outlined,
+};
+
+/// Selected-day pill that opens a date picker.
+class DayPill extends StatelessWidget {
+  const DayPill({super.key});
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: selectedDay,
+    builder: (context, day, _) => Material(
+      color: context.c.card,
+      shape: StadiumBorder(side: BorderSide(color: context.c.border)),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () async {
+          final now = DateTime.now();
+          final picked = await showDatePicker(context: context, initialDate: day, firstDate: DateTime(2020), lastDate: now);
+          if (picked != null) selectedDay.value = picked;
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.calendar_today_outlined, size: 14),
+              const SizedBox(width: 6),
+              Text(shortDate(day), style: context.type.labelLarge),
+              const Icon(Icons.keyboard_arrow_down, size: 18),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
 
 class TodayScreen extends StatefulWidget {
-  const TodayScreen({super.key});
+  final VoidCallback onOpenLog, onOpenInsights;
+  const TodayScreen({super.key, required this.onOpenLog, required this.onOpenInsights});
 
   @override
   State<TodayScreen> createState() => _TodayScreenState();
 }
 
-class _TodayScreenState extends State<TodayScreen> {
-  DateTime day = DateTime.now();
+class _TodayScreenState extends State<TodayScreen> with DiaryData {
   List<Entry> entries = [];
+  Map<String, Entry> week = {};
   String? verdict;
   bool loadingVerdict = false;
+  final days = List.generate(7, (i) => DateTime.now().subtract(Duration(days: 6 - i)));
 
-  String get date => dayKey(day);
-  bool get isToday => date == dayKey(DateTime.now());
+  String get date => dayKey(selectedDay.value);
 
   @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
+  Future<void> reload() async {
     final e = await Db.day(date);
-    setState(() => entries = e);
-  }
-
-  void _shiftDay(int d) {
+    final w = await Db.dailyTotals(dayKey(days.first), dayKey(days.last));
+    if (!mounted) return;
     setState(() {
-      day = day.add(Duration(days: d));
+      entries = e;
+      week = {for (final x in w) x.date: x};
       verdict = null;
     });
-    _load();
   }
-
-  void _toast(Object msg) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$msg')));
-
-  // Photo, voice and insights need a Claude API key; ask for one if missing.
-  Future<bool> _ensureKey() async {
-    if (Prefs.apiKey.isNotEmpty) return true;
-    final key = TextEditingController();
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('Set up Claude API key'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text('Photo, voice logging and daily insights use Claude. Paste your API key from console.anthropic.com. You can change it later in Goals.'),
-            TextField(
-              controller: key,
-              obscureText: true,
-              decoration: const InputDecoration(hintText: 'sk-ant-...'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Not now')),
-          FilledButton(onPressed: () => Navigator.pop(c, key.text.trim().isNotEmpty), child: const Text('Save')),
-        ],
-      ),
-    );
-    if (saved == true) await Prefs.p.setString('apiKey', key.text.trim());
-    return saved == true;
-  }
-
-  Future<void> _aiLog(Future<List<Entry>> Function() estimate) async {
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => const Center(child: CircularProgressIndicator()),
-    );
-    try {
-      final items = await estimate();
-      if (!mounted) return;
-      Navigator.pop(context);
-      final confirmed = await Navigator.push<List<Entry>>(context, MaterialPageRoute(builder: (_) => ReviewScreen(items: items)));
-      for (final e in confirmed ?? <Entry>[]) {
-        await Db.add(e);
-      }
-      _load();
-    } catch (e) {
-      if (!mounted) return;
-      Navigator.pop(context);
-      _toast(e);
-    }
-  }
-
-  Future<void> _photo(String meal, ImageSource source) async {
-    if (!await _ensureKey()) return;
-    final img = await ImagePicker().pickImage(source: source, maxWidth: 1280, imageQuality: 80);
-    if (img == null) return;
-    final bytes = await img.readAsBytes();
-    _aiLog(() => estimateFoods(date, meal, image: bytes));
-  }
-
-  Future<void> _voice(String meal) async {
-    if (!await _ensureKey() || !mounted) return;
-    final text = await showDialog<String>(context: context, builder: (_) => const VoiceDialog());
-    if (text != null && text.trim().isNotEmpty) _aiLog(() => estimateFoods(date, meal, text: text));
-  }
-
-  Future<void> _search(String meal) async {
-    final added = await Navigator.push<bool>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => AddFoodScreen(date: date, meal: meal),
-      ),
-    );
-    if (added == true) _load();
-  }
-
-  void _addMenu(String meal) => showModalBottomSheet(
-    context: context,
-    showDragHandle: true,
-    builder: (c) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text('Add to $meal', style: Theme.of(context).textTheme.titleMedium),
-          for (final (icon, label, action) in [
-            (Icons.search, 'Search food', () => _search(meal)),
-            (Icons.mic_none, 'Speak what you ate', () => _voice(meal)),
-            (Icons.camera_alt_outlined, 'Take a photo', () => _photo(meal, ImageSource.camera)),
-            (Icons.photo_outlined, 'Pick a photo', () => _photo(meal, ImageSource.gallery)),
-          ])
-            ListTile(
-              leading: Icon(icon),
-              title: Text(label),
-              subtitle: icon != Icons.search && Prefs.apiKey.isEmpty ? const Text('Needs Claude API key') : null,
-              onTap: () {
-                Navigator.pop(c);
-                action();
-              },
-            ),
-        ],
-      ),
-    ),
-  );
 
   Future<void> _getVerdict() async {
-    if (!await _ensureKey()) return;
+    if (!await ensureClaudeKey(context)) return;
     setState(() => loadingVerdict = true);
     try {
-      final v = await dayVerdict(entries, isToday);
-      setState(() => verdict = v);
+      final v = await dayVerdict(entries, date == dayKey(DateTime.now()));
+      if (mounted) setState(() => verdict = v);
     } catch (e) {
-      _toast(e);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
     }
-    setState(() => loadingVerdict = false);
+    if (mounted) setState(() => loadingVerdict = false);
   }
 
   @override
   Widget build(BuildContext context) {
+    final c = context.c;
     final t = Entry.total(date, entries);
-    final tt = Theme.of(context).textTheme;
-    final cs = Theme.of(context).colorScheme;
-    final remaining = Prefs.kcalGoal - t.kcal;
+    final h = DateTime.now().hour;
+    final greeting = h < 12 ? 'Good morning' : (h < 17 ? 'Good afternoon' : 'Good evening');
+    final name = Prefs.p.getString('name')?.trim() ?? '';
+    final over = t.kcal > Prefs.kcalGoal;
+    final within = week.values.where((e) => e.kcal <= Prefs.kcalGoal).length;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
       children: [
-        Row(
-          children: [
-            IconButton(onPressed: () => _shiftDay(-1), icon: const Icon(Icons.chevron_left)),
-            Expanded(
-              child: Text(isToday ? 'Today' : date, textAlign: TextAlign.center, style: tt.titleMedium),
-            ),
-            IconButton(onPressed: isToday ? null : () => _shiftDay(1), icon: const Icon(Icons.chevron_right)),
-          ],
-        ),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+        if (name.isEmpty)
+          Text(greeting, style: context.type.headlineSmall)
+        else ...[
+          Text('$greeting,', style: context.type.bodyLarge),
+          Text('$name!', style: context.type.headlineSmall),
+        ],
+        const SizedBox(height: 12),
+        const Align(alignment: Alignment.centerLeft, child: DayPill()),
+        const SizedBox(height: 20),
+        Center(
+          child: SizedBox.square(
+            dimension: 190,
+            child: Stack(
+              fit: StackFit.expand,
               children: [
-                Text('Calories', style: tt.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
-                Text('Remaining = Goal − Food', style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    SizedBox.square(
-                      dimension: 120,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          CircularProgressIndicator(
-                            value: (t.kcal / Prefs.kcalGoal).clamp(0, 1),
-                            strokeWidth: 10,
-                            strokeCap: StrokeCap.round,
-                            backgroundColor: cs.surfaceContainerHighest,
-                            color: remaining < 0 ? cs.error : cs.primary,
-                          ),
-                          Center(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text('${remaining.round()}', style: tt.headlineSmall?.copyWith(fontWeight: FontWeight.bold)),
-                                Text(remaining < 0 ? 'Over' : 'Remaining', style: tt.bodySmall),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 24),
-                    Expanded(child: Column(children: [_stat(Icons.flag_outlined, 'Goal', Prefs.kcalGoal), _stat(Icons.restaurant, 'Food', t.kcal)])),
-                  ],
+                CircularProgressIndicator(
+                  value: (t.kcal / Prefs.kcalGoal).clamp(0, 1),
+                  strokeWidth: 13,
+                  strokeCap: StrokeCap.round,
+                  color: over ? c.fat : c.green,
+                  backgroundColor: c.track,
                 ),
-                const SizedBox(height: 20),
-                Row(
+                Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    _macro('Protein', t.protein, Prefs.proteinGoal, Colors.teal),
-                    _macro('Carbs', t.carbs, null, Colors.orange),
-                    _macro('Fat', t.fat, null, Colors.purple),
+                    Icon(Icons.local_fire_department, color: c.flame, size: 24),
+                    Text(commas(t.kcal), style: context.type.displaySmall?.copyWith(fontSize: 34)),
+                    const SizedBox(height: 2),
+                    Text('of ${commas(Prefs.kcalGoal)} kcal', style: context.type.labelMedium),
                   ],
                 ),
               ],
             ),
           ),
         ),
-        for (final meal in meals) _mealCard(meal, entries.where((e) => e.meal == meal).toList()),
-        if (entries.isNotEmpty)
-          Card(
-            child: ListTile(
-              leading: Icon(Icons.auto_awesome, color: cs.primary),
-              title: Text(verdict == null ? 'How is my day going?' : 'Daily insight', style: const TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: verdict == null ? null : Padding(padding: const EdgeInsets.only(top: 6), child: Text(verdict!)),
-              trailing: loadingVerdict ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2)) : null,
-              onTap: loadingVerdict ? null : _getVerdict,
+        const SizedBox(height: 24),
+        Row(
+          children: [
+            _macro('Carbs', t.carbs, Prefs.carbGoal, c.carbs),
+            const SizedBox(width: 16),
+            _macro('Protein', t.protein, Prefs.proteinGoal, c.protein),
+            const SizedBox(width: 16),
+            _macro('Fat', t.fat, Prefs.fatGoal, c.fat),
+          ],
+        ),
+        const SizedBox(height: 24),
+        Row(
+          children: [
+            for (final (i, m) in meals.indexed) ...[if (i > 0) const SizedBox(width: 8), Expanded(child: _mealTile(m))],
+          ],
+        ),
+        if (entries.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          AppCard(
+            onTap: loadingVerdict ? null : _getVerdict,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.auto_awesome, size: 18, color: c.green),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text(verdict == null ? 'How is my day going?' : 'Daily insight', style: context.type.titleMedium)),
+                    if (loadingVerdict)
+                      const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                    else if (verdict == null)
+                      Icon(Icons.chevron_right, color: c.muted),
+                  ],
+                ),
+                if (verdict != null) ...[const SizedBox(height: 8), Text(verdict!, style: context.type.bodyMedium)],
+              ],
             ),
           ),
+        ],
+        const SizedBox(height: 16),
+        AppCard(
+          onTap: widget.onOpenInsights,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Weekly Progress', style: context.type.titleMedium),
+              const SizedBox(height: 2),
+              Text('$within of ${week.length} logged days within your goal', style: context.type.bodySmall?.copyWith(color: c.green)),
+              const SizedBox(height: 14),
+              Row(children: [for (final d in days) Expanded(child: _weekBar(d))]),
+            ],
+          ),
+        ),
       ],
     );
   }
 
-  Widget _stat(IconData icon, String label, double value) => ListTile(
-    dense: true,
-    contentPadding: EdgeInsets.zero,
-    leading: Icon(icon, size: 20),
-    title: Text(label),
-    trailing: Text('${value.round()}', style: const TextStyle(fontWeight: FontWeight.bold)),
-  );
-
-  Widget _macro(String label, double value, double? goal, Color color) => Expanded(
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: Theme.of(context).textTheme.bodySmall),
-          const SizedBox(height: 4),
-          LinearProgressIndicator(
-            value: goal == null ? (value > 0 ? 1 : 0) : (value / goal).clamp(0, 1),
-            color: color,
-            backgroundColor: color.withValues(alpha: 0.15),
-            minHeight: 6,
-            borderRadius: BorderRadius.circular(3),
-          ),
-          const SizedBox(height: 4),
-          Text(goal == null ? '${value.round()} g' : '${value.round()} / ${goal.round()} g', style: const TextStyle(fontWeight: FontWeight.w600)),
-        ],
-      ),
+  Widget _macro(String label, double value, double goal, Color color) => Expanded(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: context.type.titleMedium?.copyWith(fontSize: 14)),
+        const SizedBox(height: 2),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text('${value.round()} / ${goal.round()}g', style: context.type.labelMedium?.copyWith(fontFeatures: tabular)),
+        ),
+        const SizedBox(height: 8),
+        GoalBar(value, goal, color),
+      ],
     ),
   );
 
-  Widget _mealCard(String meal, List<Entry> items) {
-    final cs = Theme.of(context).colorScheme;
-    return Card(
-      clipBehavior: Clip.antiAlias,
+  Widget _mealTile(String meal) {
+    final kcal = Entry.total(date, entries.where((e) => e.meal == meal).toList()).kcal;
+    return AppCard(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 12),
+      onTap: kcal > 0 ? widget.onOpenLog : () => Navigator.push(context, MaterialPageRoute(builder: (_) => LogMealScreen(meal: meal))),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          ListTile(
-            title: Text(meal, style: const TextStyle(fontWeight: FontWeight.bold)),
-            trailing: Text('${Entry.total(date, items).kcal.round()}', style: const TextStyle(fontWeight: FontWeight.bold)),
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(color: context.c.track, borderRadius: BorderRadius.circular(12)),
+            child: Icon(kcal > 0 ? _mealIcons[meal] : Icons.add, color: kcal > 0 ? context.c.meal(meal) : context.c.muted, size: 22),
           ),
-          for (final e in items) ...[
-            const Divider(height: 1, indent: 16),
-            Dismissible(
-              key: ValueKey(e.id),
-              direction: DismissDirection.endToStart,
-              background: Container(
-                alignment: Alignment.centerRight,
-                padding: const EdgeInsets.only(right: 16),
-                color: cs.errorContainer,
-                child: const Icon(Icons.delete_outline),
-              ),
-              onDismissed: (_) async {
-                await Db.delete(e.id!);
-                _load();
-              },
-              child: ListTile(dense: true, title: Text(e.name), subtitle: Text('${e.grams.round()} g · ${e.macros}'), trailing: Text('${e.kcal.round()}')),
-            ),
-          ],
-          const Divider(height: 1),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton(
-              onPressed: () => _addMenu(meal),
-              child: const Text('ADD FOOD', style: TextStyle(fontWeight: FontWeight.bold)),
-            ),
+          const SizedBox(height: 8),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(meal, style: context.type.titleMedium?.copyWith(fontSize: 12)),
+          ),
+          const SizedBox(height: 2),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(kcal > 0 ? '${kcal.round()} kcal' : '--', style: context.type.bodySmall),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _weekBar(DateTime d) {
+    final c = context.c;
+    final kcal = week[dayKey(d)]?.kcal ?? 0;
+    final today = dayKey(d) == dayKey(DateTime.now());
+    const full = 56.0;
+    return Column(
+      children: [
+        Container(
+          width: 16,
+          height: full,
+          alignment: Alignment.bottomCenter,
+          decoration: BoxDecoration(color: c.track, borderRadius: BorderRadius.circular(8)),
+          child: kcal > 0
+              ? Container(
+                  height: (kcal / Prefs.kcalGoal).clamp(0.2, 1) * full,
+                  decoration: BoxDecoration(color: kcal > Prefs.kcalGoal ? c.fat : c.green, borderRadius: BorderRadius.circular(8)),
+                )
+              : null,
+        ),
+        const SizedBox(height: 6),
+        Text(
+          shortDate(d)[0],
+          style: context.type.bodySmall?.copyWith(color: today ? c.green : c.muted, fontWeight: today ? FontWeight.w700 : FontWeight.w400),
+        ),
+      ],
     );
   }
 }
