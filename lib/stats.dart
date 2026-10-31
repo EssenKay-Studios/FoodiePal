@@ -4,6 +4,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 
 import 'db.dart';
+import 'meals.dart';
 import 'today.dart';
 import 'ui.dart';
 
@@ -74,7 +75,10 @@ class _Bar {
   final Entry? entry;
   final Color? color;
   final Map<String, double> byMeal;
-  _Bar(this.label, this.detail, this.entry, {this.color, this.byMeal = const {}});
+
+  /// The logged days this bar covers.
+  final List<DateTime> days;
+  _Bar(this.label, this.detail, this.entry, {this.color, this.byMeal = const {}, this.days = const []});
 }
 
 class _Period extends StatefulWidget {
@@ -159,7 +163,7 @@ class _PeriodState extends State<_Period> with DiaryData {
             () {
               final d = DateTime(start.year, start.month, start.day + i);
               final e = totals[dayKey(d)];
-              return _Bar(shortDate(d)[0], shortDate(d), e, byMeal: mealKcal[dayKey(d)] ?? const {});
+              return _Bar(shortDate(d)[0], shortDate(d), e, byMeal: mealKcal[dayKey(d)] ?? const {}, days: [d]);
             }(),
         ];
       case 2:
@@ -168,7 +172,7 @@ class _PeriodState extends State<_Period> with DiaryData {
             () {
               final d = DateTime(start.year, start.month, i);
               final e = totals[dayKey(d)];
-              return _Bar(i == 1 || i % 5 == 0 ? '$i' : '', shortDate(d), e, byMeal: mealKcal[dayKey(d)] ?? const {});
+              return _Bar(i == 1 || i % 5 == 0 ? '$i' : '', shortDate(d), e, byMeal: mealKcal[dayKey(d)] ?? const {}, days: [d]);
             }(),
         ];
       default:
@@ -181,7 +185,7 @@ class _PeriodState extends State<_Period> with DiaryData {
               for (final r in rows) {
                 (mealKcal[r.date] ?? const <String, double>{}).forEach((meal, kcal) => byMeal[meal] = (byMeal[meal] ?? 0) + kcal / rows.length);
               }
-              return _Bar(longMonths[m - 1][0], '${longMonths[m - 1]} daily average', e, byMeal: byMeal);
+              return _Bar(longMonths[m - 1][0], '${longMonths[m - 1]} daily average', e, byMeal: byMeal, days: [for (final r in rows) DateTime.parse(r.date)]);
             }(),
         ];
     }
@@ -273,14 +277,11 @@ class _PeriodState extends State<_Period> with DiaryData {
                 ),
                 if (pick.entry != null) ...[
                   const SizedBox(height: 6),
-                  MetaLine(
-                    widget.macros
-                        ? pick.entry!.macros
-                        : [
-                            for (final m in meals)
-                              if ((pick.byMeal[m] ?? 0) > 0) '$m ${pick.byMeal[m]!.round()}',
-                          ],
-                  ),
+                  MetaLine(pick.entry!.macros),
+                  for (final d in pick.days) ...[
+                    if (pick.days.length > 1) ...[const SizedBox(height: 16), Text(shortDate(d), style: context.type.titleLarge)],
+                    DayLog(key: ValueKey(dayKey(d)), day: d, embedded: true),
+                  ],
                 ],
               ],
             ),
@@ -335,7 +336,7 @@ class _PeriodState extends State<_Period> with DiaryData {
               padding: const EdgeInsets.symmetric(vertical: 12),
               child: Text('Nothing logged for $meal', style: context.type.labelMedium),
             ),
-          for (final e in items) FoodRow(name: e.name, portion: '${e.grams.round()} g', kcal: '${e.kcal.round()} kcal'),
+          MealLog(items),
         ],
       ),
     );
@@ -347,9 +348,10 @@ class _PeriodState extends State<_Period> with DiaryData {
     final axis = context.type.bodySmall?.copyWith(fontFeatures: tabular);
     double value(_Bar b) => b.entry == null ? 0 : (macros ? b.entry!.protein + b.entry!.carbs + b.entry!.fat : b.entry!.kcal);
     final goal = !macros && !day ? Prefs.kcalGoal : null;
-    final top = [goal ?? (macros ? 100.0 : 500.0), ...bars.map(value)].reduce(max) * 1.15 / 3;
-    final step = [10.0, 25.0, 50.0, 100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0].firstWhere((s) => s >= top, orElse: () => 5000);
-    final maxY = step * 3;
+    // Fits the tallest bar on every range and device, in at most four gridlines.
+    final peak = [macros ? 100.0 : 500.0, ...bars.map(value)].reduce(max) * 1.15;
+    final step = [10.0, 25.0, 50.0, 100.0, 200.0, 250.0, 500.0, 1000.0, 1500.0, 2000.0, 2500.0].firstWhere((s) => s * 4 >= peak, orElse: () => 5000);
+    final maxY = (peak / step).ceil() * step;
     const reserved = 40.0;
     final width = day ? 44.0 : (widget.range == 1 ? 18.0 : (widget.range == 2 ? 6.0 : 14.0));
     final showValues = widget.range < 2;
@@ -393,7 +395,7 @@ class _PeriodState extends State<_Period> with DiaryData {
                 borderData: FlBorderData(show: false),
                 extraLinesData: ExtraLinesData(
                   horizontalLines: [
-                    if (goal != null) HorizontalLine(y: goal, color: c.muted, strokeWidth: 1, dashArray: [4, 4]),
+                    if (goal != null && goal <= maxY) HorizontalLine(y: goal, color: c.muted, strokeWidth: 1, dashArray: [4, 4]),
                   ],
                 ),
                 titlesData: FlTitlesData(

@@ -16,44 +16,30 @@ class MealsScreen extends StatelessWidget {
       const Padding(padding: EdgeInsets.fromLTRB(20, 4, 20, 4), child: DayNav()),
       Expanded(
         child: DayPager(
-          builder: (day) => _DayMeals(key: ValueKey(dayKey(day)), day: day),
+          builder: (day) => DayLog(key: ValueKey(dayKey(day)), day: day),
         ),
       ),
     ],
   );
 }
 
-class _DayMeals extends StatefulWidget {
+/// A day's log by meal. [embedded] shows just what was logged, to sit inside another scrolling list.
+class DayLog extends StatefulWidget {
   final DateTime day;
-  const _DayMeals({super.key, required this.day});
+  final bool embedded;
+  const DayLog({super.key, required this.day, this.embedded = false});
 
   @override
-  State<_DayMeals> createState() => _DayMealsState();
+  State<DayLog> createState() => _DayLogState();
 }
 
-class _DayMealsState extends State<_DayMeals> with DiaryData {
+class _DayLogState extends State<DayLog> with DiaryData {
   List<Entry> entries = [];
 
   @override
   Future<void> reload() async {
     final e = await Db.day(dayKey(widget.day));
     if (mounted) setState(() => entries = e);
-  }
-
-  Future<void> _remove(Entry e) async {
-    await Db.delete(e.id!);
-    if (mounted) showToast(context, 'Removed ${e.name}', onUndo: () => Db.add(e));
-  }
-
-  Future<void> _edit(Entry e) async {
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    final updated = await showModalBottomSheet<Entry>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (_) => EditEntrySheet(entry: e, onRemove: () => _remove(e)),
-    );
-    if (updated != null) await Db.update(e.id!, updated);
   }
 
   Future<void> _saveMeal(String meal, List<Entry> items) async {
@@ -76,12 +62,21 @@ class _DayMealsState extends State<_DayMeals> with DiaryData {
     );
     if (saved != true) return;
     await Db.addSavedFood(name.text.trim(), items);
-    if (mounted) showToast(context, 'Saved to My Foods');
+    if (mounted) showToast(context, 'Saved to Meals');
   }
 
+  List<Entry> _items(String meal) => entries.where((e) => e.meal == meal).toList();
+
   @override
-  Widget build(BuildContext context) =>
-      ListView(padding: const EdgeInsets.fromLTRB(20, 0, 20, 24), children: [for (final m in meals) _meal(m, entries.where((e) => e.meal == m).toList())]);
+  Widget build(BuildContext context) => widget.embedded
+      ? Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final m in meals)
+              if (_items(m).isNotEmpty) _meal(m, _items(m)),
+          ],
+        )
+      : ListView(padding: const EdgeInsets.fromLTRB(20, 0, 20, 24), children: [for (final m in meals) _meal(m, _items(m))]);
 
   Widget _meal(String meal, List<Entry> items) {
     final c = context.c;
@@ -96,29 +91,19 @@ class _DayMealsState extends State<_DayMeals> with DiaryData {
               const SizedBox(width: 10),
               Expanded(child: Text(meal, style: context.type.titleMedium)),
               Text('${Entry.total('', items).kcal.round()} kcal', style: context.type.labelLarge?.copyWith(fontFeatures: tabular)),
-              const SizedBox(width: 10),
-              SquareButton(
-                Icons.add,
-                color: c.green,
-                tooltip: 'Add to $meal',
-                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => LogMealScreen(meal: meal))),
-              ),
+              if (!widget.embedded) ...[
+                const SizedBox(width: 10),
+                SquareButton(
+                  Icons.add,
+                  color: c.green,
+                  tooltip: 'Add to $meal',
+                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => LogMealScreen(meal: meal))),
+                ),
+              ],
             ],
           ),
-          for (final e in items)
-            FoodRow(
-              name: e.name,
-              portion: '${e.grams.round()} g',
-              kcal: '${e.kcal.round()} kcal',
-              onTap: () => _edit(e),
-              trailing: IconButton(
-                onPressed: () => _edit(e),
-                tooltip: 'Edit',
-                visualDensity: VisualDensity.compact,
-                icon: Icon(Icons.more_vert, color: c.muted, size: 20),
-              ),
-            ),
-          if (items.isNotEmpty)
+          MealLog(items),
+          if (items.isNotEmpty && !widget.embedded)
             Align(
               alignment: Alignment.centerLeft,
               child: TextButton(
@@ -129,6 +114,103 @@ class _DayMealsState extends State<_DayMeals> with DiaryData {
             ),
           const SizedBox(height: 8),
           const Divider(),
+        ],
+      ),
+    );
+  }
+}
+
+/// Logged foods, with those logged as a meal collapsed into one row that opens it.
+class MealLog extends StatelessWidget {
+  final List<Entry> items;
+  const MealLog(this.items, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = <String, List<Entry>>{};
+    for (final e in items) {
+      rows.putIfAbsent(e.group ?? 'entry-${e.id}', () => []).add(e);
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final row in rows.values)
+          row.first.group == null
+              ? EntryRow(row.first)
+              : FoodRow(
+                  name: row.first.groupName ?? 'Meal',
+                  portion: row.length == 1 ? '1 item' : '${row.length} items',
+                  kcal: '${Entry.total('', row).kcal.round()} kcal',
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => LoggedMealScreen(group: row.first.group!, name: row.first.groupName ?? 'Meal'),
+                    ),
+                  ),
+                  trailing: Icon(Icons.chevron_right, color: context.c.muted),
+                ),
+      ],
+    );
+  }
+}
+
+/// The foods inside a logged meal.
+class LoggedMealScreen extends StatefulWidget {
+  final String group, name;
+  const LoggedMealScreen({super.key, required this.group, required this.name});
+
+  @override
+  State<LoggedMealScreen> createState() => _LoggedMealScreenState();
+}
+
+class _LoggedMealScreenState extends State<LoggedMealScreen> with DiaryData {
+  List<Entry> items = [];
+
+  @override
+  Future<void> reload() async {
+    final e = await Db.group(widget.group);
+    if (!mounted) return;
+    setState(() => items = e);
+    if (e.isEmpty && ModalRoute.of(context)!.isCurrent) Navigator.pop(context);
+  }
+
+  Future<void> _remove() async {
+    final removed = items;
+    showToast(context, 'Removed ${widget.name}', onUndo: () => removed.forEach(Db.add));
+    await Db.deleteGroup(widget.group);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Entry.total('', items);
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.name),
+        actions: [IconButton(onPressed: _remove, tooltip: 'Remove meal', icon: const Icon(Icons.delete_outline))],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(commas(t.kcal), style: context.type.displaySmall),
+              const SizedBox(width: 6),
+              Text('kcal', style: context.type.bodyLarge),
+            ],
+          ),
+          const SizedBox(height: 6),
+          MetaLine(t.macros),
+          const SizedBox(height: 16),
+          if (items.isNotEmpty)
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [for (final m in meals) ChoiceChip(label: Text(m), selected: items.first.meal == m, onSelected: (_) => Db.moveGroup(widget.group, m))],
+            ),
+          const SizedBox(height: 8),
+          for (final e in items) EntryRow(e),
         ],
       ),
     );

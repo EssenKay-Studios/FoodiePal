@@ -12,6 +12,9 @@ class Entry {
   final String date, meal, name;
   final double grams, kcal, protein, carbs, fat;
 
+  /// Set on foods logged together as a meal: that logging's id, and the meal's name.
+  final String? group, groupName;
+
   Entry({
     this.id,
     required this.date,
@@ -22,6 +25,8 @@ class Entry {
     required this.protein,
     required this.carbs,
     required this.fat,
+    this.group,
+    this.groupName,
   });
 
   factory Entry.fromMap(Map<String, Object?> m) => Entry(
@@ -34,17 +39,62 @@ class Entry {
     protein: (m['protein'] as num).toDouble(),
     carbs: (m['carbs'] as num).toDouble(),
     fat: (m['fat'] as num).toDouble(),
+    group: m['grp'] as String?,
+    groupName: m['grp_name'] as String?,
   );
 
-  Map<String, Object?> toMap() => {'date': date, 'meal': meal, 'name': name, 'grams': grams, 'kcal': kcal, 'protein': protein, 'carbs': carbs, 'fat': fat};
+  Map<String, Object?> toMap() => {
+    'date': date,
+    'meal': meal,
+    'name': name,
+    'grams': grams,
+    'kcal': kcal,
+    'protein': protein,
+    'carbs': carbs,
+    'fat': fat,
+    'grp': group,
+    'grp_name': groupName,
+  };
+
+  /// This item as a per-100 g food, the shape favorites and search results use.
+  Map<String, dynamic> get asFood => {
+    'n': name,
+    'k': kcal * 100 / grams,
+    'p': protein * 100 / grams,
+    'c': carbs * 100 / grams,
+    'f': fat * 100 / grams,
+    's': {'your portion': grams},
+  };
 
   List<String> get macros => ['Protein ${protein.round()} g', 'Carbs ${carbs.round()} g', 'Fat ${fat.round()} g'];
 
-  Entry scaledBy(double r) => Entry(date: date, meal: meal, name: name, grams: grams * r, kcal: kcal * r, protein: protein * r, carbs: carbs * r, fat: fat * r);
+  Entry scaledBy(double r) => Entry(
+    date: date,
+    meal: meal,
+    name: name,
+    grams: grams * r,
+    kcal: kcal * r,
+    protein: protein * r,
+    carbs: carbs * r,
+    fat: fat * r,
+    group: group,
+    groupName: groupName,
+  );
 
   Entry scaled(double g) {
     final r = grams == 0 ? 0 : g / grams;
-    return Entry(date: date, meal: meal, name: name, grams: g, kcal: kcal * r, protein: protein * r, carbs: carbs * r, fat: fat * r);
+    return Entry(
+      date: date,
+      meal: meal,
+      name: name,
+      grams: g,
+      kcal: kcal * r,
+      protein: protein * r,
+      carbs: carbs * r,
+      fat: fat * r,
+      group: group,
+      groupName: groupName,
+    );
   }
 
   static Entry total(String date, List<Entry> list) => list.fold(
@@ -61,7 +111,7 @@ class Entry {
   );
 }
 
-const meals = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'];
+const meals = ['Breakfast', 'Lunch', 'Snacks', 'Dinner'];
 
 String mealForNow() {
   final h = DateTime.now().hour;
@@ -101,6 +151,7 @@ class SavedFood {
 class Db {
   static Database? _db;
   static final changes = ValueNotifier(0);
+  static final favoriteNames = ValueNotifier(<String>{});
   static const _createFavorites = 'CREATE TABLE favorites(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE COLLATE NOCASE, food TEXT)';
   static const _createSaved = 'CREATE TABLE saved_foods(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, items TEXT)';
   // Days awaiting Health Connect sync. A new change replaces the row, giving it a new id.
@@ -114,10 +165,10 @@ class Db {
 
   static Future<Database> get _d async => _db ??= await openDatabase(
     join(await getDatabasesPath(), 'diary.db'),
-    version: 4,
+    version: 5,
     onCreate: (db, _) async {
       await db.execute(
-        'CREATE TABLE entries(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, meal TEXT, name TEXT, grams REAL, kcal REAL, protein REAL, carbs REAL, fat REAL)',
+        'CREATE TABLE entries(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, meal TEXT, name TEXT, grams REAL, kcal REAL, protein REAL, carbs REAL, fat REAL, grp TEXT, grp_name TEXT)',
       );
       await db.execute(_createSaved);
       await db.execute(_createFavorites);
@@ -133,8 +184,35 @@ class Db {
           await db.execute(sql);
         }
       }
+      if (from < 5) {
+        await db.execute('ALTER TABLE entries ADD COLUMN grp TEXT');
+        await db.execute('ALTER TABLE entries ADD COLUMN grp_name TEXT');
+        // My Foods is gone: its single foods become favorites.
+        for (final row in await db.query('saved_foods')) {
+          final items = jsonDecode(row['items'] as String) as List;
+          if (items.length != 1) continue;
+          final e = Entry.fromMap(Map<String, Object?>.from(items.single));
+          if (e.grams <= 0) continue;
+          await db.insert('favorites', _favoriteRow(e.asFood), conflictAlgorithm: ConflictAlgorithm.ignore);
+          await db.delete('saved_foods', where: 'id = ?', whereArgs: [row['id']]);
+        }
+      }
     },
   );
+
+  static Map<String, Object?> _favoriteRow(Map<String, dynamic> food) => {
+    'name': food['n'],
+    'food': jsonEncode({
+      for (final k in ['n', 'k', 'p', 'c', 'f', 's']) k: food[k],
+    }),
+  };
+
+  static Future<void> loadFavoriteNames() async => favoriteNames.value = {
+    for (final m in await (await _d).query('favorites', columns: ['name'])) (m['name'] as String).toLowerCase(),
+  };
+
+  // A saved meal is a template, so its items aren't tied to any logged meal.
+  static String _itemsJson(List<Entry> items) => jsonEncode(items.map((e) => {...e.toMap(), 'grp': null, 'grp_name': null}).toList());
 
   static Future<List<Map<String, Object?>>> unsyncedDays() async => (await _d).query('health_unsynced', orderBy: 'date DESC');
 
@@ -170,6 +248,7 @@ class Db {
       }
       await batch.commit(noResult: true);
     });
+    await loadFavoriteNames();
     await Prefs.restore(settings);
     Prefs.themeMode.value = theme;
     changes.value++;
@@ -179,28 +258,35 @@ class Db {
       (await (await _d).query('favorites', orderBy: 'id DESC')).map((m) => jsonDecode(m['food'] as String) as Map<String, dynamic>).toList();
 
   static Future<void> addFavorite(Map<String, dynamic> food) async {
-    await (await _d).insert('favorites', {
-      'name': food['n'],
-      'food': jsonEncode({
-        for (final k in ['n', 'k', 'p', 'c', 'f', 's']) k: food[k],
-      }),
-    }, conflictAlgorithm: ConflictAlgorithm.ignore);
+    await (await _d).insert('favorites', _favoriteRow(food), conflictAlgorithm: ConflictAlgorithm.ignore);
+    await loadFavoriteNames();
     changes.value++;
   }
 
   static Future<void> removeFavorite(String name) async {
     await (await _d).delete('favorites', where: 'name = ?', whereArgs: [name]);
+    await loadFavoriteNames();
     changes.value++;
   }
 
-  static Future<void> addSavedFood(String name, List<Entry> items) async =>
-      (await _d).insert('saved_foods', {'name': name, 'items': jsonEncode(items.map((e) => e.toMap()).toList())});
+  static Future<void> addSavedFood(String name, List<Entry> items) async {
+    await (await _d).insert('saved_foods', {'name': name, 'items': _itemsJson(items)});
+    changes.value++;
+  }
+
+  static Future<void> updateSavedFood(int id, String name, List<Entry> items) async {
+    await (await _d).update('saved_foods', {'name': name, 'items': _itemsJson(items)}, where: 'id = ?', whereArgs: [id]);
+    changes.value++;
+  }
 
   static Future<List<Entry>> recent() async => (await (await _d).rawQuery(
     "SELECT '' date, name, grams, kcal, protein, carbs, fat FROM entries GROUP BY lower(name) ORDER BY MAX(id) DESC LIMIT 30",
   )).map(Entry.fromMap).toList();
 
-  static Future<void> deleteSavedFood(int id) async => (await _d).delete('saved_foods', where: 'id = ?', whereArgs: [id]);
+  static Future<void> deleteSavedFood(int id) async {
+    await (await _d).delete('saved_foods', where: 'id = ?', whereArgs: [id]);
+    changes.value++;
+  }
 
   static Future<List<SavedFood>> savedFoods() async => (await (await _d).query('saved_foods', orderBy: 'name COLLATE NOCASE'))
       .map(
@@ -227,6 +313,19 @@ class Db {
     Db.changes.value++;
   }
 
+  static Future<List<Entry>> group(String group) async =>
+      (await (await _d).query('entries', where: 'grp = ?', whereArgs: [group], orderBy: 'id')).map(Entry.fromMap).toList();
+
+  static Future<void> moveGroup(String group, String meal) async {
+    await (await _d).update('entries', {'meal': meal}, where: 'grp = ?', whereArgs: [group]);
+    Db.changes.value++;
+  }
+
+  static Future<void> deleteGroup(String group) async {
+    await (await _d).delete('entries', where: 'grp = ?', whereArgs: [group]);
+    Db.changes.value++;
+  }
+
   static Future<List<Entry>> day(String date) async =>
       (await (await _d).query('entries', where: 'date = ?', whereArgs: [date], orderBy: 'id')).map(Entry.fromMap).toList();
 
@@ -244,7 +343,7 @@ class Db {
     final out = <String, Map<String, double>>{};
     final rows = await (await _d).rawQuery('SELECT date, meal, SUM(kcal) kcal FROM entries WHERE date BETWEEN ? AND ? GROUP BY date, meal', [from, to]);
     for (final r in rows) {
-      final meal = meals.contains(r['meal']) ? r['meal'] as String : meals.last;
+      final meal = meals.contains(r['meal']) ? r['meal'] as String : 'Snacks';
       final day = out.putIfAbsent(r['date'] as String, () => {});
       day[meal] = (day[meal] ?? 0) + (r['kcal'] as num).toDouble();
     }

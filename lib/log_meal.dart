@@ -63,6 +63,13 @@ String _portionText(String label, num grams) => switch (label) {
   _ => '1 $label (${_trim(grams < 10 ? grams : grams.round())} g)',
 };
 
+/// Every way to measure a food: [own] servings, those in the food database, and grams.
+Map<String, num> servingsFor(String name, [Map? own]) {
+  final key = name.toLowerCase();
+  final match = _foods?.where((f) => (f['n'] as String).toLowerCase() == key).firstOrNull;
+  return {...Map<String, num>.from(own ?? const {}), ...Map<String, num>.from(match?['s'] ?? const {}), 'g': 1};
+}
+
 Entry _entry(Map<String, dynamic> f, String meal, num grams) => Entry(
   date: dayKey(selectedDay.value),
   meal: meal,
@@ -106,7 +113,10 @@ Future<bool> ensureClaudeKey(BuildContext context) async {
 
 class LogMealScreen extends StatefulWidget {
   final String meal;
-  const LogMealScreen({super.key, required this.meal});
+
+  /// Choosing foods for a meal being edited: they're returned instead of logged.
+  final bool picking;
+  const LogMealScreen({super.key, required this.meal, this.picking = false});
 
   @override
   State<LogMealScreen> createState() => _LogMealScreenState();
@@ -145,18 +155,24 @@ class _LogMealScreenState extends State<LogMealScreen> with DiaryData {
 
   void _toast(Object msg) => showToast(context, '$msg');
 
-  Future<void> _addAll(List<Entry> items) async {
-    for (final e in items) {
-      await Db.add(e);
+  /// [asMeal] logs the items together under that name.
+  Future<void> _addAll(List<Entry> items, {String? asMeal}) async {
+    if (widget.picking) {
+      Navigator.pop(context, items);
+      return;
     }
-    if (mounted && items.isNotEmpty) _toast(items.length == 1 ? 'Added ${items.first.name} to $meal' : 'Added ${items.length} items to $meal');
+    final group = '${DateTime.now().microsecondsSinceEpoch}';
+    for (final e in items) {
+      await Db.add(asMeal == null ? e : Entry.fromMap({...e.toMap(), 'grp': group, 'grp_name': asMeal}));
+    }
+    if (mounted && items.isNotEmpty) _toast('Added ${asMeal ?? (items.length == 1 ? items.first.name : '${items.length} items')} to $meal');
   }
 
   Future<void> _detail(Map<String, dynamic> food) async {
     final entry = await Navigator.push<Entry>(
       context,
       MaterialPageRoute(
-        builder: (_) => FoodDetailScreen(food: food, meal: meal, favorite: _isFavorite(food['n'])),
+        builder: (_) => FoodDetailScreen(food: food, meal: meal, action: widget.picking ? 'Add to meal' : 'Add to Diary'),
       ),
     );
     if (entry != null) _addAll([entry]);
@@ -164,9 +180,14 @@ class _LogMealScreenState extends State<LogMealScreen> with DiaryData {
 
   List<Entry> _savedItems(SavedFood f) => f.items.map((e) => Entry.fromMap({...e.toMap(), 'date': dayKey(selectedDay.value), 'meal': meal})).toList();
 
-  Future<void> _review(List<Entry> items) async {
-    final confirmed = await Navigator.push<List<Entry>>(context, MaterialPageRoute(builder: (_) => ReviewScreen(items: items)));
-    if (confirmed != null) _addAll(confirmed);
+  Future<void> _review(List<Entry> items, {String? asMeal}) async {
+    final confirmed = await Navigator.push<List<Entry>>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ReviewScreen(items: items, meal: meal),
+      ),
+    );
+    if (confirmed != null) _addAll(confirmed, asMeal: asMeal);
   }
 
   Future<void> _estimate(Future<List<Entry>> Function() estimate) async {
@@ -210,29 +231,6 @@ class _LogMealScreenState extends State<LogMealScreen> with DiaryData {
     _estimate(() => estimateFoods(dayKey(selectedDay.value), meal, bytes));
   }
 
-  bool _isFavorite(String name) => favorites.any((f) => (f['n'] as String).toLowerCase() == name.toLowerCase());
-
-  Future<void> _toggleFavorite(Map<String, dynamic> f) async {
-    final name = f['n'] as String;
-    if (_isFavorite(name)) {
-      await Db.removeFavorite(name);
-      if (mounted) showToast(context, 'Removed from favorites', onUndo: () => Db.addFavorite(f));
-    } else {
-      await Db.addFavorite(f);
-      if (mounted) showToast(context, 'Added to favorites');
-    }
-  }
-
-  Widget _star(Map<String, dynamic> f) {
-    final on = _isFavorite(f['n']);
-    return IconButton(
-      onPressed: () => _toggleFavorite(f),
-      tooltip: '${on ? 'Remove' : 'Save'} ${f['n']} ${on ? 'from' : 'to'} favorites',
-      visualDensity: VisualDensity.compact,
-      icon: Icon(on ? Icons.star_rounded : Icons.star_outline_rounded, size: 22, color: on ? context.c.green : context.c.muted),
-    );
-  }
-
   Widget _foodRow(Map<String, dynamic> f) {
     final (label, grams) = _portion(f);
     return FoodRow(
@@ -243,7 +241,7 @@ class _LogMealScreenState extends State<LogMealScreen> with DiaryData {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _star(f),
+          FavoriteStar(f),
           SquareButton(Icons.add, color: context.c.green, tooltip: 'Add ${f['n']}', onTap: () => _addAll([_entry(f, meal, grams)])),
         ],
       ),
@@ -268,93 +266,89 @@ class _LogMealScreenState extends State<LogMealScreen> with DiaryData {
 
   Widget _savedRow(SavedFood f) => FoodRow(
     name: f.name,
-    portion: f.items.length > 1 ? '${f.items.length} items' : '${f.items.first.grams.round()} g',
+    portion: f.items.length == 1 ? '1 item' : '${f.items.length} items',
     kcal: '${Entry.total('', f.items).kcal.round()} kcal',
-    onTap: () => _review(_savedItems(f)),
+    onTap: () => _review(_savedItems(f), asMeal: f.name),
     trailing: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        SquareButton(Icons.add, color: context.c.green, tooltip: 'Add ${f.name}', onTap: () => _addAll(_savedItems(f))),
-        PopupMenuButton<void>(
-          tooltip: 'More for ${f.name}',
-          icon: Icon(Icons.more_vert, color: context.c.muted, size: 20),
-          itemBuilder: (_) => [
-            if (f.items.length == 1)
-              PopupMenuItem(
-                onTap: () => _toggleFavorite({
-                  'n': f.name,
-                  'k': f.items.first.kcal * 100 / f.items.first.grams,
-                  'p': f.items.first.protein * 100 / f.items.first.grams,
-                  'c': f.items.first.carbs * 100 / f.items.first.grams,
-                  'f': f.items.first.fat * 100 / f.items.first.grams,
-                  's': {'your portion': f.items.first.grams},
-                }),
-                child: Text(_isFavorite(f.name) ? 'Remove from favorites' : 'Save to favorites'),
-              ),
-            PopupMenuItem(
-              onTap: () async {
-                await Db.deleteSavedFood(f.id!);
-                reload();
-              },
-              child: const Text('Delete'),
-            ),
-          ],
+        SquareButton(
+          Icons.add,
+          color: context.c.green,
+          tooltip: 'Add ${f.name}',
+          onTap: () => _addAll(_savedItems(f), asMeal: f.name),
         ),
+        if (!widget.picking)
+          PopupMenuButton<void>(
+            tooltip: 'More for ${f.name}',
+            icon: Icon(Icons.more_vert, color: context.c.muted, size: 20),
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => ReviewScreen(items: f.items, meal: meal, mealName: f.name, savedId: f.id),
+                  ),
+                ),
+                child: const Text('Edit'),
+              ),
+              PopupMenuItem(onTap: () => Db.deleteSavedFood(f.id!), child: const Text('Delete')),
+            ],
+          ),
       ],
     ),
   );
 
-  Widget _myFoods() {
-    final mine = saved.where((f) => f.items.length == 1).map(_savedRow).toList();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-          child: OutlinedButton.icon(
-            onPressed: () async {
-              final created = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => const CreateFoodScreen()));
-              if (created == true) reload();
-            },
-            icon: Icon(Icons.add, size: 18, color: context.c.green),
-            label: const Text('Create food'),
-          ),
+  Widget _withButton(String label, VoidCallback onPressed, Widget list) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+        child: OutlinedButton.icon(
+          onPressed: onPressed,
+          icon: Icon(Icons.add, size: 18, color: context.c.green),
+          label: Text(label),
         ),
-        Expanded(child: _list(mine, 'Foods you create appear here, ready to log again.')),
-      ],
-    );
+      ),
+      Expanded(child: list),
+    ],
+  );
+
+  Future<void> _createFood() async {
+    final food = await Navigator.push<Entry>(context, MaterialPageRoute(builder: (_) => const FoodFormScreen()));
+    if (food != null) Db.addFavorite(food.asFood);
   }
 
   @override
   Widget build(BuildContext context) {
-    final common = (_foods ?? []).where((f) => f['tier'] == 0).map(_foodRow).toList();
     final results = _search(_foods ?? [], query);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Log a Meal'),
+        title: Text(widget.picking ? 'Add food' : 'Log a Meal'),
         actions: [
-          PopupMenuButton<String>(
-            tooltip: 'Choose meal',
-            initialValue: meal,
-            onSelected: (m) => setState(() => meal = m),
-            itemBuilder: (_) => [for (final m in meals) PopupMenuItem(value: m, child: Text(m))],
-            child: Padding(
-              padding: const EdgeInsets.only(right: 16),
-              child: Row(
-                children: [
-                  Text(
-                    meal,
-                    style: context.type.labelLarge?.copyWith(color: context.c.meal(meal), fontWeight: FontWeight.w600),
-                  ),
-                  Icon(Icons.keyboard_arrow_down, size: 18, color: context.c.meal(meal)),
-                ],
+          if (!widget.picking)
+            PopupMenuButton<String>(
+              tooltip: 'Choose meal',
+              initialValue: meal,
+              onSelected: (m) => setState(() => meal = m),
+              itemBuilder: (_) => [for (final m in meals) PopupMenuItem(value: m, child: Text(m))],
+              child: Padding(
+                padding: const EdgeInsets.only(right: 16),
+                child: Row(
+                  children: [
+                    Text(
+                      meal,
+                      style: context.type.labelLarge?.copyWith(color: context.c.meal(meal), fontWeight: FontWeight.w600),
+                    ),
+                    Icon(Icons.keyboard_arrow_down, size: 18, color: context.c.meal(meal)),
+                  ],
+                ),
               ),
             ),
-          ),
         ],
       ),
       body: DefaultTabController(
-        length: 5,
+        length: 3,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -386,35 +380,32 @@ class _LogMealScreenState extends State<LogMealScreen> with DiaryData {
               )
             else ...[
               const TabBar(
-                isScrollable: true,
-                tabAlignment: TabAlignment.start,
-                labelPadding: EdgeInsets.symmetric(horizontal: 12),
                 tabs: [
-                  Tab(text: 'Recent'),
                   Tab(text: 'Favorites'),
-                  Tab(text: 'Common'),
-                  Tab(text: 'My Foods'),
                   Tab(text: 'Meals'),
+                  Tab(text: 'Recent'),
                 ],
               ),
               Expanded(
                 child: TabBarView(
                   children: [
-                    _list([
-                      for (final e in recent)
-                        _foodRow({
-                          'n': e.name,
-                          'k': e.kcal * 100 / e.grams,
-                          'p': e.protein * 100 / e.grams,
-                          'c': e.carbs * 100 / e.grams,
-                          'f': e.fat * 100 / e.grams,
-                          's': {'your portion': e.grams},
-                        }),
-                    ], 'Foods you log appear here.'),
-                    _list(favorites.map(_foodRow).toList(), 'Tap the star on any food to keep it here.'),
-                    _foods == null ? const Center(child: CircularProgressIndicator()) : _list(common, ''),
-                    _myFoods(),
-                    _list(saved.where((f) => f.items.length > 1).map(_savedRow).toList(), "Save a meal from Today's Meals to log it again in one tap."),
+                    _withButton('Create food', _createFood, _list(favorites.map(_foodRow).toList(), 'Tap the star on any food to keep it here.')),
+                    () {
+                      final list = _list(saved.map(_savedRow).toList(), 'Create a meal, or save one from the Log tab, to log it in one tap.');
+                      return widget.picking
+                          ? list
+                          : _withButton(
+                              'Create meal',
+                              () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => ReviewScreen(items: const [], meal: meal, mealName: ''),
+                                ),
+                              ),
+                              list,
+                            );
+                    }(),
+                    _list([for (final e in recent) _foodRow(e.asFood)], 'Foods you log appear here.'),
                   ],
                 ),
               ),
@@ -428,27 +419,16 @@ class _LogMealScreenState extends State<LogMealScreen> with DiaryData {
 
 class FoodDetailScreen extends StatefulWidget {
   final Map<String, dynamic> food;
-  final String meal;
-  final bool favorite;
-  const FoodDetailScreen({super.key, required this.food, required this.meal, this.favorite = false});
+  final String meal, action;
+  const FoodDetailScreen({super.key, required this.food, required this.meal, this.action = 'Add to Diary'});
 
   @override
   State<FoodDetailScreen> createState() => _FoodDetailScreenState();
 }
 
 class _FoodDetailScreenState extends State<FoodDetailScreen> {
-  late bool favorite = widget.favorite;
-  late final Map<String, num> units = {...Map<String, num>.from(widget.food['s']), 'g': 1};
-  late String unit = units.keys.first;
-  late final qty = TextEditingController(text: unit == 'g' ? '100' : '1');
-
-  double get amount => double.tryParse(qty.text) ?? 0;
-
-  void _step(int dir) => setState(() {
-    final step = unit == 'g' ? 10 : 0.5;
-    final next = amount + dir * step;
-    if (next > 0) qty.text = _trim(next);
-  });
+  late final units = servingsFor(widget.food['n'], widget.food['s']);
+  late double grams = units.keys.first == 'g' ? 100 : units.values.first.toDouble();
 
   Widget _row(String label, double value) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 11),
@@ -462,20 +442,9 @@ class _FoodDetailScreenState extends State<FoodDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final e = _entry(widget.food, widget.meal, amount * units[unit]!);
+    final e = _entry(widget.food, widget.meal, grams);
     return Scaffold(
-      appBar: AppBar(
-        actions: [
-          IconButton(
-            tooltip: favorite ? 'Remove from favorites' : 'Save to favorites',
-            icon: Icon(favorite ? Icons.star_rounded : Icons.star_outline_rounded, color: favorite ? context.c.green : context.c.ink),
-            onPressed: () {
-              setState(() => favorite = !favorite);
-              favorite ? Db.addFavorite(widget.food) : Db.removeFavorite(widget.food['n']);
-            },
-          ),
-        ],
-      ),
+      appBar: AppBar(actions: [FavoriteStar(widget.food)]),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
         children: [
@@ -512,83 +481,132 @@ class _FoodDetailScreenState extends State<FoodDetailScreen> {
           ),
           const SizedBox(height: 20),
           AppCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text('Serving Size', style: context.type.titleMedium),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final u in units.keys)
-                      ChoiceChip(
-                        label: Text(u == 'g' ? 'grams' : '$u (${units[u]! < 10 ? units[u] : units[u]!.round()} g)'),
-                        selected: unit == u,
-                        onSelected: (_) => setState(() {
-                          unit = u;
-                          qty.text = u == 'g' ? '100' : '1';
-                        }),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    SquareButton(Icons.remove, tooltip: 'Less', size: 46, onTap: () => _step(-1)),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: qty,
-                        textAlign: TextAlign.center,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: InputDecoration(isDense: true, suffixText: unit == 'g' ? 'g' : null),
-                        onChanged: (_) => setState(() {}),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    SquareButton(Icons.add, tooltip: 'More', size: 46, onTap: () => _step(1)),
-                  ],
-                ),
-              ],
-            ),
+            child: ServingPicker(units: units, grams: grams, onChanged: (g) => setState(() => grams = g)),
           ),
         ],
       ),
       bottomNavigationBar: SafeArea(
         child: Padding(
           padding: EdgeInsets.fromLTRB(20, 8, 20, MediaQuery.of(context).viewInsets.bottom + 12),
-          child: FilledButton(onPressed: e.grams > 0 ? () => Navigator.pop(context, e) : null, child: const Text('Add to Diary')),
+          child: FilledButton(onPressed: e.grams > 0 ? () => Navigator.pop(context, e) : null, child: Text(widget.action)),
         ),
       ),
     );
   }
 }
 
-class CreateFoodScreen extends StatefulWidget {
-  const CreateFoodScreen({super.key});
+/// Chooses a portion in any of a food's servings or grams, starting from the serving that fits [grams].
+class ServingPicker extends StatefulWidget {
+  final Map<String, num> units;
+  final double grams;
+  final ValueChanged<double> onChanged;
+  const ServingPicker({super.key, required this.units, required this.grams, required this.onChanged});
 
   @override
-  State<CreateFoodScreen> createState() => _CreateFoodScreenState();
+  State<ServingPicker> createState() => _ServingPickerState();
 }
 
-class _CreateFoodScreenState extends State<CreateFoodScreen> {
-  final name = TextEditingController();
-  final grams = TextEditingController(text: '100');
-  final kcal = TextEditingController();
-  final protein = TextEditingController();
-  final carbs = TextEditingController();
-  final fat = TextEditingController();
+class _ServingPickerState extends State<ServingPicker> {
+  late String unit = widget.units.keys.firstWhere((u) {
+    final halves = widget.grams / widget.units[u]! * 2;
+    return u != 'g' && halves.round() > 0 && (halves - halves.round()).abs() < 0.01;
+  }, orElse: () => 'g');
+  late final qty = TextEditingController(text: _trim(double.parse((widget.grams / widget.units[unit]!).toStringAsFixed(1))));
+
+  void _changed() => widget.onChanged((double.tryParse(qty.text) ?? 0) * widget.units[unit]!);
+
+  void _step(int dir) {
+    final next = (double.tryParse(qty.text) ?? 0) + dir * (unit == 'g' ? 10 : 0.5);
+    if (next <= 0) return;
+    setState(() => qty.text = _trim(next));
+    _changed();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final units = widget.units;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Serving Size', style: context.type.titleMedium),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final u in units.keys)
+              ChoiceChip(
+                label: Text(u == 'g' ? 'grams' : '$u (${units[u]! < 10 ? units[u] : units[u]!.round()} g)'),
+                selected: unit == u,
+                onSelected: (_) {
+                  setState(() {
+                    unit = u;
+                    qty.text = u == 'g' ? '100' : '1';
+                  });
+                  _changed();
+                },
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            SquareButton(Icons.remove, tooltip: 'Less', size: 46, onTap: () => _step(-1)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: TextField(
+                controller: qty,
+                textAlign: TextAlign.center,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(isDense: true, suffixText: unit == 'g' ? 'g' : null),
+                onChanged: (_) => _changed(),
+              ),
+            ),
+            const SizedBox(width: 8),
+            SquareButton(Icons.add, tooltip: 'More', size: 46, onTap: () => _step(1)),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// Creates a food, or edits one (keeping its date and meal), and returns it.
+class FoodFormScreen extends StatefulWidget {
+  final Entry? food;
+  const FoodFormScreen({super.key, this.food});
+
+  @override
+  State<FoodFormScreen> createState() => _FoodFormScreenState();
+}
+
+class _FoodFormScreenState extends State<FoodFormScreen> {
+  String _text(double? v) => v == null ? '' : _trim(double.parse(v.toStringAsFixed(1)));
+
+  late final name = TextEditingController(text: widget.food?.name);
+  late final grams = TextEditingController(text: widget.food == null ? '100' : _text(widget.food!.grams));
+  late final kcal = TextEditingController(text: _text(widget.food?.kcal));
+  late final protein = TextEditingController(text: _text(widget.food?.protein));
+  late final carbs = TextEditingController(text: _text(widget.food?.carbs));
+  late final fat = TextEditingController(text: _text(widget.food?.fat));
 
   bool get valid => name.text.trim().isNotEmpty && (double.tryParse(grams.text) ?? 0) > 0 && double.tryParse(kcal.text) != null;
 
   double _num(TextEditingController c) => double.tryParse(c.text) ?? 0;
 
-  Future<void> _save() async {
-    final n = name.text.trim();
-    await Db.addSavedFood(n, [Entry(date: '', name: n, grams: _num(grams), kcal: _num(kcal), protein: _num(protein), carbs: _num(carbs), fat: _num(fat))]);
-    if (mounted) Navigator.pop(context, true);
-  }
+  void _save() => Navigator.pop(
+    context,
+    Entry(
+      date: widget.food?.date ?? '',
+      meal: widget.food?.meal ?? '',
+      name: name.text.trim(),
+      grams: _num(grams),
+      kcal: _num(kcal),
+      protein: _num(protein),
+      carbs: _num(carbs),
+      fat: _num(fat),
+    ),
+  );
 
   Widget _field(TextEditingController c, String label, String suffix) => Expanded(
     child: TextField(
@@ -601,7 +619,7 @@ class _CreateFoodScreenState extends State<CreateFoodScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Create food')),
+    appBar: AppBar(title: Text(widget.food == null ? 'Create food' : 'Edit food')),
     body: ListView(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
       children: [

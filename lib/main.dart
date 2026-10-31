@@ -16,6 +16,7 @@ import 'ui.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   Prefs.p = await SharedPreferences.getInstance();
+  await Db.loadFavoriteNames();
   if (Platform.isAndroid) await Workmanager().initialize(healthSyncDispatcher);
   runApp(const App());
 }
