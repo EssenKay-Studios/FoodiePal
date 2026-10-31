@@ -1,7 +1,13 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 
+/// Colour roles, used the same way on every screen:
+/// green marks the primary state and add actions (ring, selection, logged, +), orange is the calorie flame, red means over goal,
+/// meals and macros each own a fixed colour, and everything else is neutral ink.
 class Palette extends ThemeExtension<Palette> {
-  final Color bg, card, border, track, ink, muted, green, greenSoft, button, onButton, carbs, protein, fat, flame;
+  final Color bg, card, border, track, ink, muted, green, greenSoft, flame, gain, over, button, onButton;
+  final Color breakfast, lunch, dinner, snacks, carbs, protein, fat;
 
   const Palette({
     required this.bg,
@@ -12,12 +18,18 @@ class Palette extends ThemeExtension<Palette> {
     required this.muted,
     required this.green,
     required this.greenSoft,
+    required this.flame,
+    required this.gain,
+    required this.over,
     required this.button,
     required this.onButton,
+    required this.breakfast,
+    required this.lunch,
+    required this.dinner,
+    required this.snacks,
     required this.carbs,
     required this.protein,
     required this.fat,
-    required this.flame,
   });
 
   static const light = Palette(
@@ -29,12 +41,18 @@ class Palette extends ThemeExtension<Palette> {
     muted: Color(0xFF6B7280),
     green: Color(0xFF16A34A),
     greenSoft: Color(0xFFE6F6EC),
+    flame: Color(0xFFF2643D),
+    gain: Color(0xFF3B82F6),
+    over: Color(0xFFDC2626),
     button: Color(0xFF1C2330),
     onButton: Color(0xFFFFFFFF),
-    carbs: Color(0xFF3B82F6),
-    protein: Color(0xFF7C6FF0),
-    fat: Color(0xFFF5A524),
-    flame: Color(0xFFF2643D),
+    breakfast: Color(0xFFF59E0B),
+    lunch: Color(0xFFF2643D),
+    dinner: Color(0xFF8B5CF6),
+    snacks: Color(0xFFEC4899),
+    carbs: Color(0xFF0EA5E9),
+    protein: Color(0xFF4F6BED),
+    fat: Color(0xFF14B8A6),
   );
 
   static const dark = Palette(
@@ -46,19 +64,25 @@ class Palette extends ThemeExtension<Palette> {
     muted: Color(0xFF9CA3AF),
     green: Color(0xFF34C766),
     greenSoft: Color(0xFF17301F),
+    flame: Color(0xFFF5805F),
+    gain: Color(0xFF60A5FA),
+    over: Color(0xFFF87171),
     button: Color(0xFFF3F4F6),
     onButton: Color(0xFF171C26),
-    carbs: Color(0xFF60A5FA),
-    protein: Color(0xFF9D93F7),
-    fat: Color(0xFFF7B84B),
-    flame: Color(0xFFF5805F),
+    breakfast: Color(0xFFFBBF24),
+    lunch: Color(0xFFFB7F5C),
+    dinner: Color(0xFFA78BFA),
+    snacks: Color(0xFFF472B6),
+    carbs: Color(0xFF38BDF8),
+    protein: Color(0xFF818CF8),
+    fat: Color(0xFF2DD4BF),
   );
 
   Color meal(String name) => switch (name) {
-    'Breakfast' => flame,
-    'Lunch' => green,
-    'Dinner' => carbs,
-    _ => protein,
+    'Breakfast' => breakfast,
+    'Lunch' => lunch,
+    'Dinner' => dinner,
+    _ => snacks,
   };
 
   @override
@@ -95,7 +119,7 @@ ThemeData appTheme(Brightness b) {
       onSecondary: Colors.white,
       secondaryContainer: c.greenSoft,
       onSecondaryContainer: c.ink,
-      error: c.flame,
+      error: c.over,
       onError: Colors.white,
       surface: c.bg,
       onSurface: c.ink,
@@ -208,6 +232,54 @@ const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 
 
 String shortDate(DateTime d) => '${_weekdays[d.weekday - 1]}, ${_months[d.month - 1]} ${d.day}';
 
+const longMonths = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+String shortMonthDay(DateTime d) => '${_months[d.month - 1]} ${d.day}';
+
+/// Short-lived message. Without persist: false, a message with an action never times out.
+void showToast(BuildContext context, String message, {VoidCallback? onUndo}) => ScaffoldMessenger.of(context)
+  ..hideCurrentSnackBar()
+  ..showSnackBar(
+    SnackBar(
+      content: Text(message),
+      persist: false,
+      duration: Duration(seconds: onUndo == null ? 2 : 3),
+      action: onUndo == null ? null : SnackBarAction(label: 'Undo', onPressed: onUndo),
+    ),
+  );
+
+/// The Monogram logo, drawn so it can fill in as a loader: the green F builds, then the amber curve completes the P.
+class LogoPainter extends CustomPainter {
+  final double progress;
+  const LogoPainter(this.progress);
+
+  static const _paper = Color(0xFFF7F1DF), _empty = Color(0xFFE9E2CC), _green = Color(0xFF1F6A19), _amber = Color(0xFFE9A23B);
+
+  double _part(double from, double to) => Curves.easeInOut.transform(((progress - from) / (to - from)).clamp(0.0, 1.0));
+
+  void _draw(Canvas canvas, double stem, double top, double middle, double curve, Paint green, Paint amber) {
+    if (stem > 0) canvas.drawLine(const Offset(190, 400), Offset(190, 400 - 282 * stem), green);
+    if (top > 0) canvas.drawLine(const Offset(190, 145), Offset(190 + 100 * top, 145), green);
+    if (middle > 0) canvas.drawLine(const Offset(190, 297), Offset(190 + 100 * middle, 297), green);
+    if (curve > 0) canvas.drawArc(Rect.fromCircle(center: const Offset(290, 221), radius: 76), -pi / 2, pi * curve, false, amber);
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 512);
+    canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(0, 0, 512, 512), const Radius.circular(112)), Paint()..color = _paper);
+    Paint stroke(Color c) => Paint()
+      ..color = c
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 54;
+    _draw(canvas, 1, 1, 1, 1, stroke(_empty), stroke(_empty));
+    _draw(canvas, _part(0, 0.35), _part(0.3, 0.5), _part(0.42, 0.6), _part(0.6, 1), stroke(_green), stroke(_amber));
+  }
+
+  @override
+  bool shouldRepaint(LogoPainter old) => old.progress != progress;
+}
+
 class AppCard extends StatelessWidget {
   final Widget child;
   final EdgeInsets padding;
@@ -229,7 +301,166 @@ class AppCard extends StatelessWidget {
   );
 }
 
-/// Stands in for a food photo: the food's first letter on a soft tile.
+const List<(IconData, List<String>)> _foodIcons = [
+  (
+    Icons.rice_bowl_outlined,
+    [
+      'rice',
+      'biryani',
+      'biriyani',
+      'pulao',
+      'khichdi',
+      'khichri',
+      'poha',
+      'upma',
+      'oats',
+      'oat',
+      'muesli',
+      'cereal',
+      'cornflakes',
+      'quinoa',
+      'daliya',
+      'granola',
+    ],
+  ),
+  (Icons.emoji_food_beverage_outlined, ['tea', 'chai']),
+  (Icons.local_cafe_outlined, ['coffee', 'latte', 'cappuccino', 'espresso']),
+  (Icons.wine_bar_outlined, ['beer', 'wine', 'whisky', 'vodka', 'rum', 'alcoholic']),
+  (
+    Icons.local_drink_outlined,
+    ['milk', 'lassi', 'buttermilk', 'juice', 'shake', 'smoothie', 'water', 'soda', 'cola', 'drink', 'nectar', 'curd', 'dahi', 'yogurt', 'raita'],
+  ),
+  (Icons.icecream_outlined, ['icecream', 'kulfi', 'gelato', 'sundae']),
+  (Icons.cookie_outlined, ['biscuit', 'cookie', 'parle', 'cracker']),
+  (
+    Icons.cake_outlined,
+    [
+      'cake',
+      'pastry',
+      'pie',
+      'muffin',
+      'brownie',
+      'jalebi',
+      'gulab',
+      'jamun',
+      'rasgulla',
+      'ladoo',
+      'laddu',
+      'barfi',
+      'burfi',
+      'halwa',
+      'kheer',
+      'chocolate',
+      'sweet',
+      'pudding',
+      'candy',
+      'payasam',
+    ],
+  ),
+  (Icons.local_pizza_outlined, ['pizza']),
+  (Icons.lunch_dining_outlined, ['burger', 'hamburger', 'sandwich', 'whopper', 'wrap', 'roll', 'vada pav']),
+  (Icons.ramen_dining_outlined, ['noodle', 'pasta', 'maggi', 'spaghetti', 'macaroni', 'ramen', 'chow']),
+  (Icons.egg_outlined, ['egg', 'omelette', 'omelet']),
+  (Icons.set_meal_outlined, ['fish', 'prawn', 'salmon', 'tuna', 'shrimp', 'crab', 'lobster', 'pomfret', 'rohu']),
+  (
+    Icons.kebab_dining_outlined,
+    ['chicken', 'mutton', 'lamb', 'beef', 'pork', 'meat', 'kebab', 'tikka', 'keema', 'turkey', 'sausage', 'bacon', 'ham', 'tandoori'],
+  ),
+  (
+    Icons.bakery_dining_outlined,
+    [
+      'roti',
+      'chapati',
+      'chappatti',
+      'phulka',
+      'naan',
+      'paratha',
+      'parantha',
+      'puri',
+      'poori',
+      'bread',
+      'toast',
+      'bhatura',
+      'bun',
+      'croissant',
+      'thepla',
+      'kulcha',
+    ],
+  ),
+  (Icons.breakfast_dining_outlined, ['idli', 'dosa', 'uttapam', 'vada', 'dhokla', 'pancake', 'waffle', 'pesarattu']),
+  (
+    Icons.soup_kitchen_outlined,
+    [
+      'dal',
+      'sambar',
+      'rasam',
+      'soup',
+      'curry',
+      'rajma',
+      'rajmah',
+      'chole',
+      'chana',
+      'masala',
+      'kadhi',
+      'gravy',
+      'stew',
+      'makhani',
+      'korma',
+      'paneer',
+      'gram',
+      'lentil',
+    ],
+  ),
+  (Icons.fastfood_outlined, ['samosa', 'pakora', 'namkeen', 'bhujia', 'chips', 'fries', 'mixture', 'nachos', 'popcorn', 'momos', 'bhel', 'pani']),
+  (Icons.grain_outlined, ['almond', 'cashew', 'peanut', 'walnut', 'pistachio', 'nut', 'seed', 'raisin', 'makhana', 'date']),
+  (
+    Icons.eco_outlined,
+    [
+      'apple',
+      'banana',
+      'mango',
+      'orange',
+      'papaya',
+      'watermelon',
+      'grape',
+      'pomegranate',
+      'guava',
+      'pineapple',
+      'fruit',
+      'berry',
+      'avocado',
+      'salad',
+      'spinach',
+      'palak',
+      'tomato',
+      'cucumber',
+      'carrot',
+      'onion',
+      'potato',
+      'aloo',
+      'broccoli',
+      'cabbage',
+      'gobi',
+      'bhindi',
+      'baingan',
+      'brinjal',
+      'sprouts',
+      'vegetable',
+      'leaves',
+      'corn',
+    ],
+  ),
+];
+
+IconData foodIcon(String name) {
+  final words = name.toLowerCase().split(RegExp(r'[^a-z]+')).map((w) => w.length > 3 && w.endsWith('s') ? w.substring(0, w.length - 1) : w).toSet();
+  for (final (icon, keywords) in _foodIcons) {
+    if (keywords.any(words.contains)) return icon;
+  }
+  return Icons.restaurant_outlined;
+}
+
+/// A simple food icon on a soft neutral tile.
 class FoodThumb extends StatelessWidget {
   final String name;
   final double size;
@@ -239,12 +470,8 @@ class FoodThumb extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     width: size,
     height: size,
-    alignment: Alignment.center,
-    decoration: BoxDecoration(color: context.c.greenSoft, borderRadius: BorderRadius.circular(size * 0.26)),
-    child: Text(
-      name.trim().isEmpty ? '' : name.trim()[0].toUpperCase(),
-      style: context.type.titleLarge?.copyWith(color: context.c.green, fontSize: size * 0.4),
-    ),
+    decoration: BoxDecoration(color: context.c.track, borderRadius: BorderRadius.circular(size * 0.26)),
+    child: Icon(foodIcon(name), color: context.c.ink, size: size * 0.5),
   );
 }
 
@@ -253,7 +480,8 @@ class SquareButton extends StatelessWidget {
   final String tooltip;
   final VoidCallback? onTap;
   final double size;
-  const SquareButton(this.icon, {super.key, required this.tooltip, this.onTap, this.size = 36});
+  final Color? color;
+  const SquareButton(this.icon, {super.key, required this.tooltip, this.onTap, this.size = 36, this.color});
 
   @override
   Widget build(BuildContext context) => Tooltip(
@@ -269,7 +497,7 @@ class SquareButton extends StatelessWidget {
         onTap: onTap,
         child: SizedBox.square(
           dimension: size,
-          child: Icon(icon, size: size * 0.5),
+          child: Icon(icon, size: size * 0.5, color: onTap == null ? context.c.border : (color ?? context.c.ink)),
         ),
       ),
     ),

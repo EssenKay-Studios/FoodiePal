@@ -2,10 +2,6 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Used to log food by voice.</string>
-	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Used to convert what you say into food entries.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Used to estimate calories from a photo of your meal.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

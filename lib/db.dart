@@ -40,6 +40,8 @@ class Entry {
 
   List<String> get macros => ['Protein ${protein.round()} g', 'Carbs ${carbs.round()} g', 'Fat ${fat.round()} g'];
 
+  Entry scaledBy(double r) => Entry(date: date, meal: meal, name: name, grams: grams * r, kcal: kcal * r, protein: protein * r, carbs: carbs * r, fat: fat * r);
+
   Entry scaled(double g) {
     final r = grams == 0 ? 0 : g / grams;
     return Entry(date: date, meal: meal, name: name, grams: g, kcal: kcal * r, protein: protein * r, carbs: carbs * r, fat: fat * r);
@@ -66,25 +68,25 @@ String mealForNow() {
   return h < 11 ? 'Breakfast' : (h < 16 ? 'Lunch' : (h < 19 ? 'Snacks' : 'Dinner'));
 }
 
+DateTime dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
+
 /// The day shown across Home and Log.
-final selectedDay = ValueNotifier(DateTime.now());
+final selectedDay = ValueNotifier(dateOnly(DateTime.now()));
 
-/// Reloads a screen whenever the diary or the selected day changes.
+/// Reloads a screen whenever the diary changes.
 mixin DiaryData<T extends StatefulWidget> on State<T> {
-  late final _source = Listenable.merge([Db.changes, selectedDay]);
-
   void reload();
 
   @override
   void initState() {
     super.initState();
-    _source.addListener(reload);
+    Db.changes.addListener(reload);
     reload();
   }
 
   @override
   void dispose() {
-    _source.removeListener(reload);
+    Db.changes.removeListener(reload);
     super.dispose();
   }
 }
@@ -99,21 +101,42 @@ class SavedFood {
 class Db {
   static Database? _db;
   static final changes = ValueNotifier(0);
+  static const _createFavorites = 'CREATE TABLE favorites(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE COLLATE NOCASE, food TEXT)';
   static const _createSaved = 'CREATE TABLE saved_foods(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, items TEXT)';
 
   static Future<Database> get _d async => _db ??= await openDatabase(
     join(await getDatabasesPath(), 'diary.db'),
-    version: 2,
+    version: 3,
     onCreate: (db, _) async {
       await db.execute(
         'CREATE TABLE entries(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, meal TEXT, name TEXT, grams REAL, kcal REAL, protein REAL, carbs REAL, fat REAL)',
       );
       await db.execute(_createSaved);
+      await db.execute(_createFavorites);
     },
     onUpgrade: (db, from, _) async {
       if (from < 2) await db.execute(_createSaved);
+      if (from < 3) await db.execute(_createFavorites);
     },
   );
+
+  static Future<List<Map<String, dynamic>>> favorites() async =>
+      (await (await _d).query('favorites', orderBy: 'id DESC')).map((m) => jsonDecode(m['food'] as String) as Map<String, dynamic>).toList();
+
+  static Future<void> addFavorite(Map<String, dynamic> food) async {
+    await (await _d).insert('favorites', {
+      'name': food['n'],
+      'food': jsonEncode({
+        for (final k in ['n', 'k', 'p', 'c', 'f', 's']) k: food[k],
+      }),
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
+    changes.value++;
+  }
+
+  static Future<void> removeFavorite(String name) async {
+    await (await _d).delete('favorites', where: 'name = ?', whereArgs: [name]);
+    changes.value++;
+  }
 
   static Future<void> addSavedFood(String name, List<Entry> items) async =>
       (await _d).insert('saved_foods', {'name': name, 'items': jsonEncode(items.map((e) => e.toMap()).toList())});
@@ -151,6 +174,27 @@ class Db {
 
   static Future<List<Entry>> day(String date) async =>
       (await (await _d).query('entries', where: 'date = ?', whereArgs: [date], orderBy: 'id')).map(Entry.fromMap).toList();
+
+  static Future<Map<String, Set<String>>> loggedMeals(String from, String to) async {
+    final out = <String, Set<String>>{};
+    final rows = await (await _d).rawQuery('SELECT DISTINCT date, meal FROM entries WHERE date BETWEEN ? AND ?', [from, to]);
+    for (final r in rows) {
+      out.putIfAbsent(r['date'] as String, () => {}).add(r['meal'] as String? ?? '');
+    }
+    return out;
+  }
+
+  /// Calories per meal for each day in the range.
+  static Future<Map<String, Map<String, double>>> mealCalories(String from, String to) async {
+    final out = <String, Map<String, double>>{};
+    final rows = await (await _d).rawQuery('SELECT date, meal, SUM(kcal) kcal FROM entries WHERE date BETWEEN ? AND ? GROUP BY date, meal', [from, to]);
+    for (final r in rows) {
+      final meal = meals.contains(r['meal']) ? r['meal'] as String : meals.last;
+      final day = out.putIfAbsent(r['date'] as String, () => {});
+      day[meal] = (day[meal] ?? 0) + (r['kcal'] as num).toDouble();
+    }
+    return out;
+  }
 
   static Future<List<Entry>> dailyTotals(String from, String to) async => (await (await _d).rawQuery(
     'SELECT date, SUM(kcal) kcal, SUM(protein) protein, SUM(carbs) carbs, SUM(fat) fat FROM entries WHERE date BETWEEN ? AND ? GROUP BY date',

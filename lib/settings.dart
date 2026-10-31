@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'about.dart';
 import 'db.dart';
 import 'ui.dart';
 
@@ -35,7 +36,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void _calculate() {
     final h = double.tryParse(height.text), w = double.tryParse(weight.text), a = double.tryParse(age.text);
     if (h == null || w == null || a == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Enter height, weight and age')));
+      showToast(context, 'Enter height, weight and age');
       return;
     }
     final bmr = 10 * w + 6.25 * h - 5 * a + (sex == 'Male' ? 5 : -161);
@@ -43,28 +44,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
       kcal.text = (bmr * _activity[activity]! + _goal[goal]!).round().toString();
       protein.text = (w * 1.6).round().toString();
     });
+    _save();
+    showToast(context, 'Goals updated');
   }
 
-  Future<void> _save() async {
-    await Future.wait([
-      p.setString('name', name.text.trim()),
-      p.setString('height', height.text),
-      p.setString('weight', weight.text),
-      p.setString('age', age.text),
-      p.setString('sex', sex),
-      p.setString('activity', activity),
-      p.setString('goal', goal),
-      p.setString('apiKey', apiKey.text.trim()),
-      if (double.tryParse(kcal.text) != null) p.setDouble('kcalGoal', double.parse(kcal.text)),
-      if (double.tryParse(protein.text) != null) p.setDouble('proteinGoal', double.parse(protein.text)),
-    ]);
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Saved')));
+  // Everything saves as soon as it changes.
+  void _save() {
+    p.setString('name', name.text.trim());
+    p.setString('height', height.text);
+    p.setString('weight', weight.text);
+    p.setString('age', age.text);
+    p.setString('sex', sex);
+    p.setString('activity', activity);
+    p.setString('goal', goal);
+    p.setString('apiKey', apiKey.text.trim());
+    final k = double.tryParse(kcal.text), pr = double.tryParse(protein.text);
+    if (k != null && k > 0) p.setDouble('kcalGoal', k);
+    if (pr != null && pr > 0) p.setDouble('proteinGoal', pr);
   }
 
   Widget _field(TextEditingController c, String label, String suffix) => Expanded(
     child: TextField(
       controller: c,
       keyboardType: TextInputType.number,
+      onChanged: (_) => _save(),
       decoration: InputDecoration(labelText: label, suffixText: suffix),
     ),
   );
@@ -74,7 +77,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     style: context.type.bodyLarge?.copyWith(color: context.c.ink),
     decoration: InputDecoration(labelText: label),
     items: [for (final o in options) DropdownMenuItem(value: o, child: Text(o))],
-    onChanged: (v) => setState(() => onChanged(v!)),
+    onChanged: (v) {
+      setState(() => onChanged(v!));
+      _save();
+    },
   );
 
   Widget _section(String title, List<Widget> children) => Padding(
@@ -100,12 +106,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () => setState(() => goal = g.$1),
+        onTap: () {
+          setState(() => goal = g.$1);
+          _save();
+        },
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Row(
             children: [
-              Icon(g.$4, color: g.$1 == 'Lose' ? c.flame : (g.$1 == 'Maintain' ? c.green : c.carbs), size: 26),
+              Icon(g.$4, color: g.$1 == 'Lose' ? c.flame : (g.$1 == 'Maintain' ? c.green : c.gain), size: 26),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
@@ -133,6 +142,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _section('About you', [
         TextField(
           controller: name,
+          onChanged: (_) => _save(),
           textCapitalization: TextCapitalization.words,
           decoration: const InputDecoration(labelText: 'Name'),
         ),
@@ -145,7 +155,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _field(age, 'Age', 'yrs'),
           ],
         ),
-        Segments(const ['Male', 'Female'], selected: sex == 'Male' ? 0 : 1, onChanged: (i) => setState(() => sex = i == 0 ? 'Male' : 'Female')),
+        Segments(
+          const ['Male', 'Female'],
+          selected: sex == 'Male' ? 0 : 1,
+          onChanged: (i) {
+            setState(() => sex = i == 0 ? 'Male' : 'Female');
+            _save();
+          },
+        ),
         _choice('Activity', _activity.keys, activity, (v) => activity = v),
         OutlinedButton.icon(onPressed: _calculate, icon: const Icon(Icons.calculate_outlined, size: 18), label: const Text('Calculate my goals')),
       ]),
@@ -166,15 +183,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _section('Claude API key', [
         TextField(
           controller: apiKey,
+          onChanged: (_) => _save(),
           obscureText: true,
-          decoration: const InputDecoration(hintText: 'sk-ant-...', helperText: 'Optional. Needed for photo, voice and daily insights.'),
+          decoration: const InputDecoration(hintText: 'sk-ant-...', helperText: 'Optional. Needed for photo logging and daily insights.', helperMaxLines: 2),
         ),
       ]),
-      FilledButton(onPressed: _save, child: const Text('Save')),
-      const SizedBox(height: 24),
-      Text(
-        'Food data: USDA FoodData Central, Indian Nutrient Databank and Indian Food Composition Tables 2017 (NIN). Contains data from Open Food Facts (world.openfoodfacts.org), available under the Open Database License. Values are estimates.',
-        style: context.type.bodySmall,
+      AppCard(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AboutScreen())),
+        child: Row(
+          children: [
+            Expanded(child: Text('About', style: context.type.titleMedium)),
+            Icon(Icons.chevron_right, color: context.c.muted),
+          ],
+        ),
       ),
     ],
   );

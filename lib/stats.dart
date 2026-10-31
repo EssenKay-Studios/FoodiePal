@@ -1,8 +1,13 @@
+import 'dart:math';
+
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 
 import 'db.dart';
+import 'today.dart';
 import 'ui.dart';
+
+const _ranges = ['Day', 'Week', 'Month', 'Year'];
 
 class StatsScreen extends StatefulWidget {
   const StatsScreen({super.key});
@@ -11,186 +16,439 @@ class StatsScreen extends StatefulWidget {
   State<StatsScreen> createState() => _StatsScreenState();
 }
 
-class _StatsScreenState extends State<StatsScreen> with DiaryData {
+class _StatsScreenState extends State<StatsScreen> {
   int view = 0, range = 0;
-  Map<String, Entry> totals = {};
-  double? previousAverage;
-
-  int get span => range == 0 ? 7 : 30;
-  DateTime _ago(int d) => DateTime.now().subtract(Duration(days: d));
-  List<String> get days => List.generate(span, (i) => dayKey(_ago(span - 1 - i)));
+  PageController pager = PageController();
 
   @override
-  Future<void> reload() async {
-    final now = await Db.dailyTotals(days.first, days.last);
-    final before = await Db.dailyTotals(dayKey(_ago(span * 2 - 1)), dayKey(_ago(span)));
-    if (!mounted) return;
-    setState(() {
-      totals = {for (final e in now) e.date: e};
-      previousAverage = before.isEmpty ? null : Entry.total('', before).kcal / before.length;
-    });
+  void dispose() {
+    pager.dispose();
+    super.dispose();
   }
 
   void _setRange(int r) {
-    setState(() => range = r);
-    reload();
+    final old = pager;
+    setState(() {
+      range = r;
+      pager = PageController();
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
   }
 
   @override
-  Widget build(BuildContext context) => ListView(
-    padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      Segments(const ['Calories', 'Macros'], selected: view, onChanged: (v) => setState(() => view = v)),
-      const SizedBox(height: 10),
-      Segments(const ['Week', 'Month'], selected: range, onChanged: _setRange),
-      const SizedBox(height: 16),
-      if (view == 0) ..._calories() else _macros(),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+        child: Column(
+          children: [
+            Segments(const ['Calories', 'Macros'], selected: view, onChanged: (v) => setState(() => view = v)),
+            const SizedBox(height: 10),
+            Segments(_ranges, selected: range, onChanged: _setRange),
+          ],
+        ),
+      ),
+      // Swipe right for earlier periods; the current one is the last page.
+      Expanded(
+        child: PageView.builder(
+          key: ValueKey(range),
+          controller: pager,
+          reverse: true,
+          itemBuilder: (_, i) => _Period(
+            key: ValueKey('$range-$i'),
+            range: range,
+            offset: i,
+            macros: view == 1,
+            onEarlier: () => pager.nextPage(duration: const Duration(milliseconds: 250), curve: Curves.easeOut),
+            onLater: () => pager.previousPage(duration: const Duration(milliseconds: 250), curve: Curves.easeOut),
+          ),
+        ),
+      ),
     ],
   );
+}
 
-  List<Widget> _calories() {
+class _Bar {
+  final String label, detail;
+  final Entry? entry;
+  final Color? color;
+  final Map<String, double> byMeal;
+  _Bar(this.label, this.detail, this.entry, {this.color, this.byMeal = const {}});
+}
+
+class _Period extends StatefulWidget {
+  final int range, offset;
+  final bool macros;
+  final VoidCallback onEarlier, onLater;
+  const _Period({super.key, required this.range, required this.offset, required this.macros, required this.onEarlier, required this.onLater});
+
+  @override
+  State<_Period> createState() => _PeriodState();
+}
+
+class _PeriodState extends State<_Period> with DiaryData {
+  List<Entry> entries = [];
+  Map<String, Entry> totals = {};
+  Map<String, Map<String, double>> mealKcal = {};
+  double? previous;
+  int? selected;
+
+  DateTime get now => dateOnly(DateTime.now());
+
+  /// First day of the period [back] periods before the current one, and its last day.
+  (DateTime, DateTime) _bounds(int back) => switch (widget.range) {
+    0 => (DateTime(now.year, now.month, now.day - back), DateTime(now.year, now.month, now.day - back)),
+    1 => (DateTime(now.year, now.month, now.day - now.weekday + 1 - 7 * back), DateTime(now.year, now.month, now.day - now.weekday + 7 - 7 * back)),
+    2 => (DateTime(now.year, now.month - back), DateTime(now.year, now.month - back + 1, 0)),
+    _ => (DateTime(now.year - back), DateTime(now.year - back, 12, 31)),
+  };
+
+  (DateTime, DateTime) get bounds => _bounds(widget.offset);
+
+  @override
+  Future<void> reload() async {
+    final (start, end) = bounds;
+    final e = widget.range == 0 ? await Db.day(dayKey(start)) : <Entry>[];
+    final t = widget.range == 0 ? <Entry>[] : await Db.dailyTotals(dayKey(start), dayKey(end));
+    final mk = widget.range == 0 ? <String, Map<String, double>>{} : await Db.mealCalories(dayKey(start), dayKey(end));
+    double? prev;
+    if (widget.range > 0) {
+      final (ps, pe) = _bounds(widget.offset + 1);
+      final before = await Db.dailyTotals(dayKey(ps), dayKey(pe));
+      if (before.isNotEmpty) prev = Entry.total('', before).kcal / before.length;
+    }
+    if (!mounted) return;
+    setState(() {
+      entries = e;
+      totals = {for (final x in t) x.date: x};
+      mealKcal = mk;
+      previous = prev;
+    });
+  }
+
+  String get _title {
+    final (start, end) = bounds;
+    return switch (widget.range) {
+      0 => widget.offset == 0 ? 'Today' : (widget.offset == 1 ? 'Yesterday' : shortDate(start)),
+      1 => widget.offset == 0 ? 'This week' : (widget.offset == 1 ? 'Last week' : '${shortMonthDay(start)} to ${shortMonthDay(end)}'),
+      2 => '${longMonths[start.month - 1]} ${start.year}',
+      _ => '${start.year}',
+    };
+  }
+
+  Entry _average(List<Entry> rows) {
+    final t = Entry.total('', rows);
+    return t.scaledBy(rows.isEmpty ? 0 : 1 / rows.length);
+  }
+
+  List<_Bar> _bars(Palette c) {
+    final (start, end) = bounds;
+    switch (widget.range) {
+      case 0:
+        return [
+          for (final m in meals)
+            () {
+              final items = entries.where((e) => e.meal == m).toList();
+              return _Bar(m, m, items.isEmpty ? null : Entry.total('', items), color: c.meal(m));
+            }(),
+        ];
+      case 1:
+        return [
+          for (var i = 0; i < 7; i++)
+            () {
+              final d = DateTime(start.year, start.month, start.day + i);
+              final e = totals[dayKey(d)];
+              return _Bar(shortDate(d)[0], shortDate(d), e, byMeal: mealKcal[dayKey(d)] ?? const {});
+            }(),
+        ];
+      case 2:
+        return [
+          for (var i = 1; i <= end.day; i++)
+            () {
+              final d = DateTime(start.year, start.month, i);
+              final e = totals[dayKey(d)];
+              return _Bar(i == 1 || i % 5 == 0 ? '$i' : '', shortDate(d), e, byMeal: mealKcal[dayKey(d)] ?? const {});
+            }(),
+        ];
+      default:
+        return [
+          for (var m = 1; m <= 12; m++)
+            () {
+              final rows = totals.values.where((e) => DateTime.parse(e.date).month == m).toList();
+              final e = rows.isEmpty ? null : _average(rows);
+              final byMeal = <String, double>{};
+              for (final r in rows) {
+                (mealKcal[r.date] ?? const <String, double>{}).forEach((meal, kcal) => byMeal[meal] = (byMeal[meal] ?? 0) + kcal / rows.length);
+              }
+              return _Bar(longMonths[m - 1][0], '${longMonths[m - 1]} daily average', e, byMeal: byMeal);
+            }(),
+        ];
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final c = context.c;
-    final logged = totals.values.toList();
-    final n = logged.isEmpty ? 1 : logged.length;
-    final average = Entry.total('', logged).kcal / n;
-    final maxY = ([Prefs.kcalGoal, ...logged.map((e) => e.kcal)].reduce((a, b) => a > b ? a : b) * 1.1 / 500).ceil() * 500.0;
-    final axis = context.type.bodySmall?.copyWith(fontFeatures: tabular);
-    final period = range == 0 ? 'last week' : 'last month';
-    final change = previousAverage == null || logged.isEmpty ? null : (average - previousAverage!) / previousAverage! * 100;
-    final d = days;
-    return [
-      Text('Average', style: context.type.labelMedium),
-      const SizedBox(height: 2),
-      Row(
-        crossAxisAlignment: CrossAxisAlignment.baseline,
-        textBaseline: TextBaseline.alphabetic,
-        children: [
-          Text(commas(average), style: context.type.displaySmall),
-          const SizedBox(width: 6),
-          Text('kcal', style: context.type.bodyLarge),
-        ],
-      ),
-      const SizedBox(height: 2),
-      Text(
-        change == null
-            ? '${logged.length} of $span days logged'
-            : '${change.abs().round()}% ${change < 0 ? 'less' : 'more'} than $period, ${logged.length} of $span days logged',
-        style: context.type.bodySmall?.copyWith(color: c.green),
-      ),
-      const SizedBox(height: 16),
-      Align(
-        alignment: Alignment.centerRight,
-        child: Text('Goal ${commas(Prefs.kcalGoal)}', style: axis?.copyWith(color: c.flame)),
-      ),
-      const SizedBox(height: 8),
-      SizedBox(
-        height: 210,
-        child: BarChart(
-          BarChartData(
-            maxY: maxY,
-            gridData: FlGridData(
-              drawVerticalLine: false,
-              horizontalInterval: maxY / 3,
-              getDrawingHorizontalLine: (_) => FlLine(color: c.border, strokeWidth: 1),
+    final day = widget.range == 0;
+    final (start, end) = bounds;
+    final elapsed = (end.isAfter(now) ? now : end).difference(start).inDays + 1;
+    final summary = day ? Entry.total('', entries) : _average(totals.values.toList());
+    final logged = day ? entries.isNotEmpty : totals.isNotEmpty;
+    final bars = _bars(c);
+    final pick = selected != null && selected! < bars.length ? bars[selected!] : null;
+    final periodName = ['', 'last week', 'last month', 'last year'][widget.range];
+    final change = previous == null || !logged ? null : (summary.kcal - previous!) / previous! * 100;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+      children: [
+        Row(
+          children: [
+            SquareButton(Icons.chevron_left, tooltip: 'Earlier', onTap: widget.onEarlier),
+            Expanded(
+              child: Text(_title, textAlign: TextAlign.center, style: context.type.titleMedium),
             ),
-            borderData: FlBorderData(show: false),
-            extraLinesData: ExtraLinesData(
-              horizontalLines: [
-                HorizontalLine(y: Prefs.kcalGoal, color: c.flame, strokeWidth: 1, dashArray: [4, 4]),
-              ],
-            ),
-            titlesData: FlTitlesData(
-              topTitles: const AxisTitles(),
-              rightTitles: const AxisTitles(),
-              leftTitles: AxisTitles(
-                sideTitles: SideTitles(
-                  showTitles: true,
-                  reservedSize: 40,
-                  interval: maxY / 3,
-                  getTitlesWidget: (v, _) => Text(v == 0 ? '0' : '${(v / 1000).toStringAsFixed(1)}k', style: axis),
-                ),
-              ),
-              bottomTitles: AxisTitles(
-                sideTitles: SideTitles(
-                  showTitles: true,
-                  getTitlesWidget: (v, _) {
-                    final i = v.toInt();
-                    if (range == 0) return Text(shortDate(DateTime.parse(d[i]))[0], style: axis);
-                    return Text(i % 5 == 4 ? d[i].substring(8) : '', style: axis);
-                  },
-                ),
-              ),
-            ),
-            barGroups: [
-              for (var i = 0; i < span; i++)
-                BarChartGroupData(
-                  x: i,
-                  barRods: [
-                    BarChartRodData(
-                      toY: totals[d[i]]?.kcal ?? 0,
-                      width: range == 0 ? 16 : 5,
-                      color: (totals[d[i]]?.kcal ?? 0) > Prefs.kcalGoal ? c.fat : c.green,
-                      borderRadius: BorderRadius.circular(range == 0 ? 6 : 2),
+            SquareButton(Icons.chevron_right, tooltip: 'Later', onTap: widget.offset == 0 ? null : widget.onLater),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (!widget.macros) ...[
+          if (!day) Text('Daily average', style: context.type.labelMedium),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(commas(summary.kcal), style: context.type.displaySmall),
+              const SizedBox(width: 6),
+              Text(day ? 'of ${commas(Prefs.kcalGoal)} kcal' : 'kcal', style: context.type.bodyLarge),
+            ],
+          ),
+          if (!day) ...[
+            const SizedBox(height: 2),
+            Text('${totals.length} of $elapsed days logged', style: context.type.bodySmall),
+            if (change != null) Text('${change.abs().round()}% ${change < 0 ? 'less' : 'more'} than $periodName', style: context.type.bodySmall),
+          ],
+        ] else if (!day)
+          Text('${totals.length} of $elapsed days logged', style: context.type.bodySmall),
+        const SizedBox(height: 16),
+        _chart(bars, c),
+        const SizedBox(height: 10),
+        if (day) _mealFoods(meals[selected ?? 0]),
+        if (!day && !widget.macros) ...[
+          Wrap(
+            spacing: 14,
+            runSpacing: 4,
+            children: [
+              for (final meal in meals)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 10,
+                      height: 10,
+                      decoration: BoxDecoration(color: c.meal(meal), shape: BoxShape.circle),
                     ),
+                    const SizedBox(width: 5),
+                    Text(meal, style: context.type.bodySmall),
                   ],
                 ),
             ],
           ),
-        ),
-      ),
-      const SizedBox(height: 20),
-      AppCard(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text('By day', style: context.type.titleMedium),
-            const SizedBox(height: 4),
-            for (final day in d.reversed.where((x) => totals[x] != null || range == 0))
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 9),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+          const SizedBox(height: 12),
+        ],
+        if (!day && pick != null)
+          AppCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
                   children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(shortDate(DateTime.parse(day)), style: context.type.labelLarge),
-                          if (totals[day] != null) ...[const SizedBox(height: 2), MetaLine(totals[day]!.macros)],
-                        ],
-                      ),
-                    ),
+                    Expanded(child: Text(pick.detail, style: context.type.titleMedium)),
                     Text(
-                      totals[day] == null ? 'Not logged' : '${commas(totals[day]!.kcal)} kcal',
+                      pick.entry == null ? 'Nothing logged' : '${commas(pick.entry!.kcal)} kcal',
                       style: context.type.labelLarge?.copyWith(fontFeatures: tabular),
                     ),
                   ],
                 ),
-              ),
-          ],
-        ),
-      ),
-    ];
+                if (pick.entry != null) ...[
+                  const SizedBox(height: 6),
+                  MetaLine(
+                    widget.macros
+                        ? pick.entry!.macros
+                        : [
+                            for (final m in meals)
+                              if ((pick.byMeal[m] ?? 0) > 0) '$m ${pick.byMeal[m]!.round()}',
+                          ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        const SizedBox(height: 12),
+        if (widget.macros)
+          AppCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(day ? 'Total' : 'Daily averages', style: context.type.titleMedium),
+                const SizedBox(height: 4),
+                _macroRow('Protein', summary.protein, Prefs.proteinGoal, c.protein),
+                _macroRow('Carbs', summary.carbs, Prefs.carbGoal, c.carbs),
+                _macroRow('Fat', summary.fat, Prefs.fatGoal, c.fat),
+              ],
+            ),
+          ),
+        if (!day && !logged && !widget.macros)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              'Nothing logged',
+              textAlign: TextAlign.center,
+              style: context.type.bodyMedium?.copyWith(color: c.muted),
+            ),
+          ),
+      ],
+    );
   }
 
-  Widget _macros() {
+  Widget _mealFoods(String meal) {
     final c = context.c;
-    final logged = totals.values.toList();
-    final n = logged.isEmpty ? 1 : logged.length;
-    final avg = Entry.total('', logged);
+    final items = entries.where((e) => e.meal == meal).toList();
+    final total = Entry.total('', items);
     return AppCard(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('Daily Averages', style: context.type.titleMedium),
-          const SizedBox(height: 2),
-          Text('${logged.length} of $span days logged', style: context.type.bodySmall),
-          const SizedBox(height: 12),
-          _macroRow('Protein', avg.protein / n, Prefs.proteinGoal, c.protein),
-          _macroRow('Carbs', avg.carbs / n, Prefs.carbGoal, c.carbs),
-          _macroRow('Fat', avg.fat / n, Prefs.fatGoal, c.fat),
+          Row(
+            children: [
+              Icon(mealIcons[meal], color: c.meal(meal), size: 20),
+              const SizedBox(width: 10),
+              Expanded(child: Text(meal, style: context.type.titleMedium)),
+              Text('${total.kcal.round()} kcal', style: context.type.labelLarge?.copyWith(fontFeatures: tabular)),
+            ],
+          ),
+          if (widget.macros && items.isNotEmpty) ...[const SizedBox(height: 6), MetaLine(total.macros)],
+          if (items.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Text('Nothing logged for $meal', style: context.type.labelMedium),
+            ),
+          for (final e in items) FoodRow(name: e.name, portion: '${e.grams.round()} g', kcal: '${e.kcal.round()} kcal'),
         ],
+      ),
+    );
+  }
+
+  Widget _chart(List<_Bar> bars, Palette c) {
+    final macros = widget.macros;
+    final day = widget.range == 0;
+    final axis = context.type.bodySmall?.copyWith(fontFeatures: tabular);
+    double value(_Bar b) => b.entry == null ? 0 : (macros ? b.entry!.protein + b.entry!.carbs + b.entry!.fat : b.entry!.kcal);
+    final goal = !macros && !day ? Prefs.kcalGoal : null;
+    final top = [goal ?? (macros ? 100.0 : 500.0), ...bars.map(value)].reduce(max) * 1.15 / 3;
+    final step = [10.0, 25.0, 50.0, 100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0].firstWhere((s) => s >= top, orElse: () => 5000);
+    final maxY = step * 3;
+    const reserved = 40.0;
+    final width = day ? 44.0 : (widget.range == 1 ? 18.0 : (widget.range == 2 ? 6.0 : 14.0));
+    final showValues = widget.range < 2;
+    // Macros always stack by macro; calories over a week, month or year stack by meal.
+    List<(double, Color)>? stack(_Bar b) => macros
+        ? (b.entry == null ? null : [(b.entry!.protein, c.protein), (b.entry!.carbs, c.carbs), (b.entry!.fat, c.fat)])
+        : (day ? null : [for (final m in meals) (b.byMeal[m] ?? 0, c.meal(m))]);
+    // On Day, the chosen meal stands out; the rest step back.
+    Color tone(Color? color, int i) => (color ?? c.green).withValues(alpha: day && i != (selected ?? 0) ? 0.35 : 1);
+
+    return SizedBox(
+      height: 220,
+      child: LayoutBuilder(
+        builder: (context, box) => GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          // Taps only: horizontal drags stay free for swiping between periods.
+          onTapDown: (d) {
+            final i = ((d.localPosition.dx - reserved) / (box.maxWidth - reserved) * bars.length).floor();
+            if (i >= 0 && i < bars.length) setState(() => selected = i);
+          },
+          child: IgnorePointer(
+            child: BarChart(
+              duration: Duration.zero,
+              BarChartData(
+                maxY: maxY,
+                alignment: BarChartAlignment.spaceAround,
+                barTouchData: BarTouchData(
+                  enabled: false,
+                  touchTooltipData: BarTouchTooltipData(
+                    getTooltipColor: (_) => Colors.transparent,
+                    tooltipPadding: EdgeInsets.zero,
+                    tooltipMargin: 2,
+                    getTooltipItem: (group, _, rod, _) => BarTooltipItem('${rod.toY.round()}', axis ?? const TextStyle()),
+                  ),
+                ),
+                gridData: FlGridData(
+                  drawVerticalLine: false,
+                  horizontalInterval: step,
+                  getDrawingHorizontalLine: (_) => FlLine(color: c.border, strokeWidth: 1),
+                ),
+                borderData: FlBorderData(show: false),
+                extraLinesData: ExtraLinesData(
+                  horizontalLines: [
+                    if (goal != null) HorizontalLine(y: goal, color: c.muted, strokeWidth: 1, dashArray: [4, 4]),
+                  ],
+                ),
+                titlesData: FlTitlesData(
+                  topTitles: const AxisTitles(),
+                  rightTitles: const AxisTitles(),
+                  leftTitles: AxisTitles(
+                    sideTitles: SideTitles(
+                      showTitles: true,
+                      reservedSize: reserved,
+                      interval: step,
+                      getTitlesWidget: (v, _) =>
+                          Text(macros ? '${v.round()}g' : (v >= 1000 ? '${(v / 1000).toStringAsFixed(v % 1000 == 0 ? 0 : 1)}k' : '${v.round()}'), style: axis),
+                    ),
+                  ),
+                  bottomTitles: AxisTitles(
+                    sideTitles: SideTitles(
+                      showTitles: true,
+                      interval: 1,
+                      reservedSize: 26,
+                      getTitlesWidget: (v, _) => Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(bars[v.toInt()].label, style: axis),
+                      ),
+                    ),
+                  ),
+                ),
+                barGroups: [
+                  for (final (i, b) in bars.indexed)
+                    BarChartGroupData(
+                      x: i,
+                      showingTooltipIndicators: showValues && value(b) > 0 ? [0] : [],
+                      barRods: [
+                        if (stack(b) != null && value(b) > 0)
+                          BarChartRodData(
+                            toY: value(b),
+                            width: width,
+                            color: Colors.transparent,
+                            borderRadius: BorderRadius.circular(width > 10 ? 5 : 2),
+                            rodStackItems: () {
+                              var from = 0.0;
+                              return [
+                                for (final (amount, color) in stack(b)!)
+                                  if (amount > 0) BarChartRodStackItem(from, from += amount, tone(color, i)),
+                              ];
+                            }(),
+                          )
+                        else
+                          BarChartRodData(toY: value(b), width: width, color: tone(b.color, i), borderRadius: BorderRadius.circular(width > 10 ? 5 : 2)),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

@@ -58,19 +58,13 @@ Future<String> _ask(List<Map<String, dynamic>> content, {Map<String, dynamic>? s
   return (body['content'] as List).where((b) => b['type'] == 'text').map((b) => b['text']).join().trim();
 }
 
-Future<List<Entry>> estimateFoods(String date, String meal, {String? text, Uint8List? image}) async {
+Future<List<Entry>> estimateFoods(String date, String meal, Uint8List image) async {
   final out = await _ask([
-    if (image != null)
-      {
-        'type': 'image',
-        'source': {'type': 'base64', 'media_type': 'image/jpeg', 'data': base64Encode(image)},
-      },
     {
-      'type': 'text',
-      'text': image != null
-          ? 'Identify each food in this photo, estimate its portion in grams, and its calories and macros (g) for that portion.'
-          : 'I ate: "$text". List each food separately with its weight in grams (convert cups, bowls, katoris, pieces etc. to grams) and its calories and macros (g) for that portion.',
+      'type': 'image',
+      'source': {'type': 'base64', 'media_type': 'image/jpeg', 'data': base64Encode(image)},
     },
+    {'type': 'text', 'text': 'Identify each food in this photo, estimate its portion in grams, and its calories and macros (g) for that portion.'},
   ], schema: _itemsSchema);
   return (jsonDecode(out)['items'] as List)
       .map(

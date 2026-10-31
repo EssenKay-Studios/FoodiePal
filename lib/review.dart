@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:speech_to_text/speech_to_text.dart';
 
 import 'db.dart';
 import 'ui.dart';
@@ -157,56 +156,4 @@ class _EditEntrySheetState extends State<EditEntrySheet> {
       ),
     );
   }
-}
-
-class VoiceDialog extends StatefulWidget {
-  const VoiceDialog({super.key});
-
-  @override
-  State<VoiceDialog> createState() => _VoiceDialogState();
-}
-
-class _VoiceDialogState extends State<VoiceDialog> {
-  final speech = SpeechToText();
-  final text = TextEditingController();
-  bool listening = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _listen();
-  }
-
-  @override
-  void dispose() {
-    speech.stop();
-    text.dispose();
-    super.dispose();
-  }
-
-  Future<void> _listen() async {
-    if (!await speech.initialize(onStatus: (s) => mounted ? setState(() => listening = s == 'listening') : null)) return;
-    await speech.listen(
-      onResult: (r) => setState(() => text.text = r.recognizedWords),
-      listenOptions: SpeechListenOptions(listenMode: ListenMode.dictation, pauseFor: const Duration(seconds: 4)),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('What did you eat?'),
-    content: TextField(
-      controller: text,
-      maxLines: 4,
-      minLines: 2,
-      decoration: const InputDecoration(hintText: 'e.g. 80 g rice, 1 bowl dal and 2 rotis'),
-    ),
-    actions: [
-      IconButton(
-        onPressed: listening ? speech.stop : _listen,
-        icon: Icon(listening ? Icons.stop : Icons.mic, color: listening ? context.c.flame : null),
-      ),
-      FilledButton(onPressed: () => Navigator.pop(context, text.text), child: const Text('Log')),
-    ],
-  );
 }
