@@ -1,7 +1,13 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import 'about.dart';
 import 'db.dart';
+import 'health_sync.dart';
+import 'main.dart';
 import 'ui.dart';
 
 const _activity = {'Sedentary': 1.2, 'Light': 1.375, 'Moderate': 1.55, 'Very active': 1.725};
@@ -31,6 +37,63 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late String sex = p.getString('sex') ?? 'Male';
   late String activity = p.getString('activity') ?? 'Light';
   late String goal = p.getString('goal') ?? 'Maintain';
+
+  @override
+  void initState() {
+    super.initState();
+    HealthSync.verifyAccess().then((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  Future<void> _toggleHealthSync(bool on) async {
+    if (!on) {
+      await HealthSync.disable();
+    } else {
+      App.keepPlace = true;
+      final problem = await HealthSync.enable();
+      if (problem != null && mounted) showToast(context, problem);
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _export() async {
+    App.keepPlace = true;
+    try {
+      final saved = await FilePicker.saveFile(
+        fileName: 'foodiepal-backup-${dayKey(DateTime.now())}.json',
+        bytes: utf8.encode(await Db.exportJson()),
+        mimeType: 'application/json',
+      );
+      if (saved != null && mounted) showToast(context, 'Data exported');
+    } catch (_) {
+      if (mounted) showToast(context, 'Could not export your data');
+    }
+  }
+
+  Future<void> _import() async {
+    App.keepPlace = true;
+    final picked = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: const ['json']);
+    if (picked.isEmpty || !mounted) return;
+    final replace = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Replace your data?'),
+        content: const Text('Your meals, saved foods, favorites and profile on this phone will be replaced with this backup.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Replace')),
+        ],
+      ),
+    );
+    if (replace != true || !mounted) return;
+    try {
+      await Db.importJson(await picked.single.xFile.readAsString());
+      if (mounted) Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => const Home()), (_) => false);
+    } catch (_) {
+      if (mounted) showToast(context, "That file isn't a FoodiePal backup");
+    }
+  }
 
   // Mifflin-St Jeor BMR x activity, adjusted for goal; protein 1.6 g/kg.
   void _calculate() {
@@ -187,6 +250,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
           obscureText: true,
           decoration: const InputDecoration(hintText: 'sk-ant-...', helperText: 'Optional. Needed for photo logging and daily insights.', helperMaxLines: 2),
         ),
+      ]),
+      if (Platform.isAndroid)
+        _section('Health Connect', [
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text('Sync meals', style: context.type.titleMedium),
+            subtitle: Text('Sends your meals and nutrition to Health Connect in the background.', style: context.type.labelMedium),
+            inactiveThumbColor: context.c.muted,
+            value: HealthSync.enabled,
+            onChanged: _toggleHealthSync,
+          ),
+        ]),
+      _section('Your data', [
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(onPressed: _export, icon: const Icon(Icons.upload_outlined, size: 18), label: const Text('Export')),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: OutlinedButton.icon(onPressed: _import, icon: const Icon(Icons.download_outlined, size: 18), label: const Text('Import')),
+            ),
+          ],
+        ),
+        Text('A JSON backup of your meals, saved foods, favorites and profile. Your API key is not included.', style: context.type.labelMedium),
       ]),
       AppCard(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),

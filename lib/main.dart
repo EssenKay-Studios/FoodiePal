@@ -1,7 +1,11 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:workmanager/workmanager.dart';
 
 import 'db.dart';
+import 'health_sync.dart';
 import 'log_meal.dart';
 import 'meals.dart';
 import 'settings.dart';
@@ -12,13 +16,14 @@ import 'ui.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   Prefs.p = await SharedPreferences.getInstance();
+  if (Platform.isAndroid) await Workmanager().initialize(healthSyncDispatcher);
   runApp(const App());
 }
 
 class App extends StatefulWidget {
   const App({super.key});
 
-  /// Set while the camera or gallery is open, so coming back from it keeps the user's place.
+  /// Set while another screen like the camera or a file picker is open, so coming back from it keeps the user's place.
   static bool keepPlace = false;
 
   @override
@@ -44,10 +49,16 @@ class _AppState extends State<App> with WidgetsBindingObserver {
   // Every return from the background starts over: logo, then Home on today.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused) away = true;
+    if (state == AppLifecycleState.paused) {
+      away = true;
+      HealthSync.schedule();
+    }
     if (state == AppLifecycleState.resumed && away) {
       away = false;
-      if (App.keepPlace) return;
+      if (App.keepPlace) {
+        App.keepPlace = false;
+        return;
+      }
       selectedDay.value = dateOnly(DateTime.now());
       setState(() => session++);
     }

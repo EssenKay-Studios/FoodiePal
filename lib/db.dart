@@ -103,22 +103,77 @@ class Db {
   static final changes = ValueNotifier(0);
   static const _createFavorites = 'CREATE TABLE favorites(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE COLLATE NOCASE, food TEXT)';
   static const _createSaved = 'CREATE TABLE saved_foods(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, items TEXT)';
+  // Days awaiting Health Connect sync. A new change replaces the row, giving it a new id.
+  static const _createUnsynced = [
+    'CREATE TABLE health_unsynced(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT UNIQUE)',
+    'CREATE TRIGGER entries_added AFTER INSERT ON entries BEGIN INSERT OR REPLACE INTO health_unsynced(date) VALUES (NEW.date); END',
+    'CREATE TRIGGER entries_updated AFTER UPDATE ON entries BEGIN INSERT OR REPLACE INTO health_unsynced(date) VALUES (OLD.date), (NEW.date); END',
+    'CREATE TRIGGER entries_deleted AFTER DELETE ON entries BEGIN INSERT OR REPLACE INTO health_unsynced(date) VALUES (OLD.date); END',
+  ];
+  static const _backupTables = ['entries', 'saved_foods', 'favorites'];
 
   static Future<Database> get _d async => _db ??= await openDatabase(
     join(await getDatabasesPath(), 'diary.db'),
-    version: 3,
+    version: 4,
     onCreate: (db, _) async {
       await db.execute(
         'CREATE TABLE entries(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, meal TEXT, name TEXT, grams REAL, kcal REAL, protein REAL, carbs REAL, fat REAL)',
       );
       await db.execute(_createSaved);
       await db.execute(_createFavorites);
+      for (final sql in _createUnsynced) {
+        await db.execute(sql);
+      }
     },
     onUpgrade: (db, from, _) async {
       if (from < 2) await db.execute(_createSaved);
       if (from < 3) await db.execute(_createFavorites);
+      if (from < 4) {
+        for (final sql in _createUnsynced) {
+          await db.execute(sql);
+        }
+      }
     },
   );
+
+  static Future<List<Map<String, Object?>>> unsyncedDays() async => (await _d).query('health_unsynced', orderBy: 'date DESC');
+
+  static Future<void> markSynced(int id) async => (await _d).delete('health_unsynced', where: 'id = ?', whereArgs: [id]);
+
+  static Future<void> markAllUnsynced() async => (await _d).execute('INSERT OR IGNORE INTO health_unsynced(date) SELECT DISTINCT date FROM entries');
+
+  static Future<String> exportJson() async {
+    final db = await _d;
+    return jsonEncode({
+      'app': 'foodiepal',
+      'version': 1,
+      for (final t in _backupTables) t: await db.query(t),
+      'settings': {
+        for (final k in [...Prefs.textKeys, ...Prefs.goalKeys]) k: Prefs.p.get(k),
+      },
+    });
+  }
+
+  /// Replaces all diary data and settings; a file that can't be read changes nothing.
+  static Future<void> importJson(String json) async {
+    final data = jsonDecode(json) as Map<String, dynamic>;
+    if (data['app'] != 'foodiepal') throw const FormatException('Not a FoodiePal backup');
+    final settings = data['settings'] as Map<String, dynamic>;
+    final theme = ThemeMode.values.byName(settings['theme'] as String? ?? 'system');
+    await (await _d).transaction((txn) async {
+      final batch = txn.batch();
+      for (final t in _backupTables) {
+        batch.delete(t);
+        for (final row in data[t] as List) {
+          batch.insert(t, Map<String, Object?>.from(row));
+        }
+      }
+      await batch.commit(noResult: true);
+    });
+    await Prefs.restore(settings);
+    Prefs.themeMode.value = theme;
+    changes.value++;
+  }
 
   static Future<List<Map<String, dynamic>>> favorites() async =>
       (await (await _d).query('favorites', orderBy: 'id DESC')).map((m) => jsonDecode(m['food'] as String) as Map<String, dynamic>).toList();
@@ -204,6 +259,21 @@ class Db {
 
 class Prefs {
   static late SharedPreferences p;
+  // What a backup holds. The API key is a secret, so it stays on the device.
+  static const textKeys = ['name', 'height', 'weight', 'age', 'sex', 'activity', 'goal', 'theme'];
+  static const goalKeys = ['kcalGoal', 'proteinGoal'];
+
+  static Future<void> restore(Map<String, dynamic> settings) async {
+    for (final k in textKeys) {
+      final v = settings[k];
+      await (v is String ? p.setString(k, v) : p.remove(k));
+    }
+    for (final k in goalKeys) {
+      final v = settings[k];
+      await (v is num ? p.setDouble(k, v.toDouble()) : p.remove(k));
+    }
+  }
+
   static String get apiKey => p.getString('apiKey') ?? '';
   static double get kcalGoal => p.getDouble('kcalGoal') ?? 2000;
   static double get proteinGoal => p.getDouble('proteinGoal') ?? 100;
