@@ -279,12 +279,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
       ]),
-      if (Platform.isAndroid)
-        _section('Health Connect', [
+      if (Platform.isAndroid || Platform.isIOS)
+        _section(Platform.isIOS ? 'Apple Health' : 'Health Connect', [
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: Text('Sync meals', style: context.type.titleMedium),
-            subtitle: Text('Sends your meals and nutrition to Health Connect in the background.', style: context.type.labelMedium),
+            subtitle: Text(
+              'Sends your meals and nutrition, including fibre, to ${Platform.isIOS ? 'Apple Health' : 'Health Connect'}${Platform.isIOS ? ' when you open or leave the app' : ' in the background'}.',
+              style: context.type.labelMedium,
+            ),
             inactiveThumbColor: context.c.muted,
             value: HealthSync.enabled,
             onChanged: _toggleHealthSync,
