@@ -238,6 +238,8 @@ class _PeriodState extends State<_Period> with DiaryData {
         const SizedBox(height: 16),
         _chart(bars, c),
         const SizedBox(height: 10),
+        if (widget.macros) ...[_macroLegend(c), const SizedBox(height: 12)],
+        if (day && widget.macros) ...[_mealMacros(c), const SizedBox(height: 12)],
         if (day) _mealFoods(meals[selected ?? 0]),
         if (!day && !widget.macros) ...[
           Wrap(
@@ -314,6 +316,70 @@ class _PeriodState extends State<_Period> with DiaryData {
     );
   }
 
+  Widget _macroLegend(Palette c) => Wrap(
+    spacing: 14,
+    runSpacing: 4,
+    children: [
+      for (final (label, color) in [('Protein', c.protein), ('Carbs', c.carbs), ('Fat', c.fat), ('Fibre', c.fibre)])
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 10,
+              height: 10,
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 5),
+            Text(label, style: context.type.bodySmall),
+          ],
+        ),
+    ],
+  );
+
+  /// Protein, carbs, fat and fibre of breakfast, lunch, snacks and dinner side by side.
+  Widget _mealMacros(Palette c) {
+    final head = context.type.labelMedium?.copyWith(fontWeight: FontWeight.w600);
+    final cell = context.type.labelMedium?.copyWith(fontFeatures: tabular);
+    Widget row(String label, Color? color, List<String> values, {TextStyle? style}) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: [
+          Expanded(
+            flex: 3,
+            child: Row(
+              children: [
+                if (color != null) ...[
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                Flexible(child: Text(label, style: style ?? context.type.labelLarge)),
+              ],
+            ),
+          ),
+          for (final v in values) Expanded(flex: 2, child: Text(v, textAlign: TextAlign.end, style: style ?? cell)),
+        ],
+      ),
+    );
+    return AppCard(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+      child: Column(
+        children: [
+          row('', null, const ['Protein', 'Carbs', 'Fat', 'Fibre'], style: head),
+          for (final m in meals)
+            () {
+              final items = entries.where((e) => e.meal == m).toList();
+              final t = Entry.total('', items);
+              return row(m, c.meal(m), items.isEmpty ? const ['-', '-', '-', '-'] : ['${t.protein.round()} g', '${t.carbs.round()} g', '${t.fat.round()} g', '${fibreText(t.fibre)} g']);
+            }(),
+        ],
+      ),
+    );
+  }
+
   Widget _mealFoods(String meal) {
     final c = context.c;
     final items = entries.where((e) => e.meal == meal).toList();
@@ -331,7 +397,7 @@ class _PeriodState extends State<_Period> with DiaryData {
               Text('${total.kcal.round()} kcal', style: context.type.labelLarge?.copyWith(fontFeatures: tabular)),
             ],
           ),
-          if (widget.macros && items.isNotEmpty) ...[const SizedBox(height: 6), MetaLine(total.macros)],
+          if (items.isNotEmpty) ...[const SizedBox(height: 6), MacroLine(total)],
           if (items.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),

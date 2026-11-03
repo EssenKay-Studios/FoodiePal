@@ -2,6 +2,8 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 
+import 'db.dart';
+
 
 /// Colour roles, used the same way on every screen:
 /// green marks the primary state and add actions (ring, selection, logged, +), orange is the calorie flame, red means over goal,
@@ -609,4 +611,35 @@ class MetaLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Wrap(spacing: 14, runSpacing: 2, children: [for (final p in parts) Text(p, style: context.type.labelMedium)]);
+}
+
+/// Protein, carbs, fat and fibre of [e], each in its own colour; the same four everywhere a meal is summed.
+class MacroLine extends StatelessWidget {
+  final Entry e;
+  const MacroLine(this.e, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    final parts = [('P', e.protein, c.protein), ('C', e.carbs, c.carbs), ('F', e.fat, c.fat), ('Fi', e.fibre, c.fibre)];
+    return Wrap(
+      spacing: 14,
+      runSpacing: 2,
+      children: [
+        for (final (label, grams, color) in parts)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 5),
+              Text('$label ${label == 'Fi' ? fibreText(grams) : grams.round()} g', style: context.type.labelMedium?.copyWith(fontFeatures: tabular)),
+            ],
+          ),
+      ],
+    );
+  }
 }
