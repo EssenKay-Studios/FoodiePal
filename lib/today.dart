@@ -419,6 +419,8 @@ class _DayHomeState extends State<_DayHome> with DiaryData {
             _macro('Protein', t.protein, Prefs.proteinGoal, c.protein),
             const SizedBox(width: 16),
             _macro('Fat', t.fat, Prefs.fatGoal, c.fat),
+            const SizedBox(width: 16),
+            _macro('Fibre', t.fibre, Prefs.fibreGoal, c.fibre),
           ],
         ),
         const SizedBox(height: 24),

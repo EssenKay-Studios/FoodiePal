@@ -20,8 +20,9 @@ const _itemsSchema = {
           'protein': _num,
           'carbs': _num,
           'fat': _num,
+          'fibre': _num,
         },
-        'required': ['name', 'grams', 'calories', 'protein', 'carbs', 'fat'],
+        'required': ['name', 'grams', 'calories', 'protein', 'carbs', 'fat', 'fibre'],
         'additionalProperties': false,
       },
     },
@@ -64,7 +65,7 @@ Future<List<Entry>> estimateFoods(String date, String meal, Uint8List image) asy
       'type': 'image',
       'source': {'type': 'base64', 'media_type': 'image/jpeg', 'data': base64Encode(image)},
     },
-    {'type': 'text', 'text': 'Identify each food in this photo, estimate its portion in grams, and its calories and macros (g) for that portion.'},
+    {'type': 'text', 'text': 'Identify each food in this photo, estimate its portion in grams, and its calories, macros and fibre (g) for that portion.'},
   ], schema: _itemsSchema);
   return (jsonDecode(out)['items'] as List)
       .map(
@@ -77,6 +78,7 @@ Future<List<Entry>> estimateFoods(String date, String meal, Uint8List image) asy
           protein: (i['protein'] as num).toDouble(),
           carbs: (i['carbs'] as num).toDouble(),
           fat: (i['fat'] as num).toDouble(),
+          fibre: (i['fibre'] as num? ?? 0).toDouble(),
         ),
       )
       .toList();
@@ -85,16 +87,19 @@ Future<List<Entry>> estimateFoods(String date, String meal, Uint8List image) asy
 Future<String> dayVerdict(List<Entry> entries, bool isToday) {
   final t = Entry.total('', entries);
   final log = entries
-      .map((e) => '- ${e.name} ${e.grams.round()}g: ${e.kcal.round()} kcal, P ${e.protein.round()}g, C ${e.carbs.round()}g, F ${e.fat.round()}g')
+      .map(
+        (e) =>
+            '- ${e.name} ${e.grams.round()}g: ${e.kcal.round()} kcal, P ${e.protein.round()}g, C ${e.carbs.round()}g, F ${e.fat.round()}g, fibre ${fibreText(e.fibre)}g',
+      )
       .join('\n');
   final now = DateTime.now();
   return _ask([
     {
       'type': 'text',
       'text':
-          'My daily goals: ${Prefs.kcalGoal.round()} kcal and ${Prefs.proteinGoal.round()} g protein.\n'
+          'My daily goals: ${Prefs.kcalGoal.round()} kcal, ${Prefs.proteinGoal.round()} g protein and ${Prefs.fibreGoal.round()} g fibre.\n'
           '${isToday ? 'It is now ${now.hour}:${now.minute.toString().padLeft(2, '0')}. Today so far I ate' : 'On this past day I ate'}:\n$log\n'
-          'Total: ${t.kcal.round()} kcal, P ${t.protein.round()}g, C ${t.carbs.round()}g, F ${t.fat.round()}g.\n'
+          'Total: ${t.kcal.round()} kcal, P ${t.protein.round()}g, C ${t.carbs.round()}g, F ${t.fat.round()}g, fibre ${fibreText(t.fibre)}g.\n'
           'Give a short verdict on the day (2-3 sentences), then 2-3 concrete suggestions '
           '${isToday ? 'for the rest of today' : 'for next time'}. Plain text, no markdown.',
     },

@@ -79,6 +79,7 @@ Entry _entry(Map<String, dynamic> f, String meal, num grams) => Entry(
   protein: (f['p'] as num).toDouble(),
   carbs: (f['c'] as num).toDouble(),
   fat: (f['f'] as num).toDouble(),
+  fibre: (f['fi'] as num? ?? 0).toDouble(),
 ).scaled(grams.toDouble());
 
 /// Photo logging and insights need a Claude API key; asks for one if missing.
@@ -430,12 +431,12 @@ class _FoodDetailScreenState extends State<FoodDetailScreen> {
   late final units = servingsFor(widget.food['n'], widget.food['s']);
   late double grams = units.keys.first == 'g' ? 100 : units.values.first.toDouble();
 
-  Widget _row(String label, double value) => Padding(
+  Widget _row(String label, double value, {String? text}) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 11),
     child: Row(
       children: [
         Expanded(child: Text(label, style: context.type.bodyMedium)),
-        Text('${value.round()} g', style: context.type.labelLarge?.copyWith(fontFeatures: tabular)),
+        Text('${text ?? value.round()} g', style: context.type.labelLarge?.copyWith(fontFeatures: tabular)),
       ],
     ),
   );
@@ -477,7 +478,17 @@ class _FoodDetailScreenState extends State<FoodDetailScreen> {
           const SizedBox(height: 20),
           AppCard(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            child: Column(children: [_row('Carbs', e.carbs), const Divider(), _row('Protein', e.protein), const Divider(), _row('Fat', e.fat)]),
+            child: Column(
+              children: [
+                _row('Carbs', e.carbs),
+                const Divider(),
+                _row('Protein', e.protein),
+                const Divider(),
+                _row('Fat', e.fat),
+                const Divider(),
+                _row('Fibre', e.fibre, text: fibreText(e.fibre)),
+              ],
+            ),
           ),
           const SizedBox(height: 20),
           AppCard(
@@ -589,6 +600,7 @@ class _FoodFormScreenState extends State<FoodFormScreen> {
   late final protein = TextEditingController(text: _text(widget.food?.protein));
   late final carbs = TextEditingController(text: _text(widget.food?.carbs));
   late final fat = TextEditingController(text: _text(widget.food?.fat));
+  late final fibre = TextEditingController(text: _text(widget.food?.fibre));
 
   bool get valid => name.text.trim().isNotEmpty && (double.tryParse(grams.text) ?? 0) > 0 && double.tryParse(kcal.text) != null;
 
@@ -605,6 +617,7 @@ class _FoodFormScreenState extends State<FoodFormScreen> {
       protein: _num(protein),
       carbs: _num(carbs),
       fat: _num(fat),
+      fibre: _num(fibre),
     ),
   );
 
@@ -641,6 +654,8 @@ class _FoodFormScreenState extends State<FoodFormScreen> {
             _field(fat, 'Fat', 'g'),
           ],
         ),
+        const SizedBox(height: 16),
+        Row(children: [_field(fibre, 'Fibre', 'g'), const Spacer(flex: 2)]),
         const SizedBox(height: 24),
         FilledButton(onPressed: valid ? _save : null, child: const Text('Save food')),
       ],

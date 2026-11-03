@@ -2,12 +2,13 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 
+
 /// Colour roles, used the same way on every screen:
 /// green marks the primary state and add actions (ring, selection, logged, +), orange is the calorie flame, red means over goal,
 /// meals and macros each own a fixed colour, and everything else is neutral ink.
 class Palette extends ThemeExtension<Palette> {
   final Color bg, card, border, track, ink, muted, green, greenSoft, flame, gain, over, button, onButton;
-  final Color breakfast, lunch, dinner, snacks, carbs, protein, fat;
+  final Color breakfast, lunch, dinner, snacks, carbs, protein, fat, fibre;
 
   const Palette({
     required this.bg,
@@ -30,6 +31,7 @@ class Palette extends ThemeExtension<Palette> {
     required this.carbs,
     required this.protein,
     required this.fat,
+    required this.fibre,
   });
 
   static const light = Palette(
@@ -53,6 +55,7 @@ class Palette extends ThemeExtension<Palette> {
     carbs: Color(0xFF0EA5E9),
     protein: Color(0xFF4F6BED),
     fat: Color(0xFF14B8A6),
+    fibre: Color(0xFF84CC16),
   );
 
   static const dark = Palette(
@@ -76,6 +79,7 @@ class Palette extends ThemeExtension<Palette> {
     carbs: Color(0xFF38BDF8),
     protein: Color(0xFF818CF8),
     fat: Color(0xFF2DD4BF),
+    fibre: Color(0xFFA3E635),
   );
 
   Color meal(String name) => switch (name) {

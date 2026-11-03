@@ -33,6 +33,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final age = TextEditingController(text: p.getString('age'));
   late final kcal = TextEditingController(text: Prefs.kcalGoal.round().toString());
   late final protein = TextEditingController(text: Prefs.proteinGoal.round().toString());
+  late final fibre = TextEditingController(text: Prefs.fibreGoal.round().toString());
   late final apiKey = TextEditingController(text: Prefs.apiKey);
   late String sex = p.getString('sex') ?? 'Male';
   late String activity = p.getString('activity') ?? 'Light';
@@ -106,8 +107,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() {
       kcal.text = (bmr * _activity[activity]! + _goal[goal]!).round().toString();
       protein.text = (w * 1.6).round().toString();
+      fibre.text = (double.parse(kcal.text) * 14 / 1000).round().toString();
     });
     _save();
+    _saveFibre();
     showToast(context, 'Goals updated');
   }
 
@@ -126,11 +129,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (pr != null && pr > 0) p.setDouble('proteinGoal', pr);
   }
 
-  Widget _field(TextEditingController c, String label, String suffix) => Expanded(
+  // Kept apart from the rest so that, until it is edited, the goal follows the calorie goal.
+  void _saveFibre() {
+    final f = double.tryParse(fibre.text);
+    if (f != null && f > 0) p.setDouble('fibreGoal', f);
+  }
+
+  Widget _field(TextEditingController c, String label, String suffix, {VoidCallback? onChanged}) => Expanded(
     child: TextField(
       controller: c,
       keyboardType: TextInputType.number,
-      onChanged: (_) => _save(),
+      onChanged: (_) => onChanged == null ? _save() : onChanged(),
       decoration: InputDecoration(labelText: label, suffixText: suffix),
     ),
   );
@@ -231,6 +240,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ]),
       _section('Daily targets', [
         Row(children: [_field(kcal, 'Calories', 'kcal'), const SizedBox(width: 12), _field(protein, 'Protein', 'g')]),
+        Row(children: [_field(fibre, 'Fibre', 'g', onChanged: _saveFibre), const Spacer()]),
       ]),
       _section('Appearance', [
         Segments(

@@ -78,6 +78,7 @@ class HealthSync {
         protein: e.protein,
         carbohydrates: e.carbs,
         fatTotal: e.fat,
+        fiber: e.fibre,
         recordingMethod: RecordingMethod.manual,
       );
       if (!written) return false;
