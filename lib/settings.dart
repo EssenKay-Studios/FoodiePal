@@ -34,7 +34,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final kcal = TextEditingController(text: Prefs.kcalGoal.round().toString());
   late final protein = TextEditingController(text: Prefs.proteinGoal.round().toString());
   late final fibre = TextEditingController(text: Prefs.fibreGoal.round().toString());
-  late final apiKey = TextEditingController(text: Prefs.apiKey);
+  late final keys = {for (final a in AiProvider.values) a: TextEditingController(text: p.getString(a.prefKey))};
+  late AiProvider provider = Prefs.provider;
   late String sex = p.getString('sex') ?? 'Male';
   late String activity = p.getString('activity') ?? 'Light';
   late String goal = p.getString('goal') ?? 'Maintain';
@@ -123,7 +124,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     p.setString('sex', sex);
     p.setString('activity', activity);
     p.setString('goal', goal);
-    p.setString('apiKey', apiKey.text.trim());
+    p.setString('aiProvider', provider.name);
+    keys.forEach((a, c) => p.setString(a.prefKey, c.text.trim()));
     final k = double.tryParse(kcal.text), pr = double.tryParse(protein.text);
     if (k != null && k > 0) p.setDouble('kcalGoal', k);
     if (pr != null && pr > 0) p.setDouble('proteinGoal', pr);
@@ -253,12 +255,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
           },
         ),
       ]),
-      _section('Claude API key', [
+      _section('AI provider', [
+        Segments(
+          [for (final a in AiProvider.values) a.label],
+          selected: provider.index,
+          onChanged: (i) {
+            setState(() => provider = AiProvider.values[i]);
+            _save();
+          },
+        ),
         TextField(
-          controller: apiKey,
+          key: ValueKey(provider),
+          controller: keys[provider],
           onChanged: (_) => _save(),
           obscureText: true,
-          decoration: const InputDecoration(hintText: 'sk-ant-...', helperText: 'Optional. Needed for photo logging and daily insights.', helperMaxLines: 2),
+          decoration: InputDecoration(
+            labelText: '${provider.label} API key',
+            hintText: provider.hint,
+            helperText: provider.vision
+                ? 'Optional. Needed for photo logging and daily insights. Get one at ${provider.site}.'
+                : "Optional. Needed for daily insights. ${provider.label} can't read photos, so photo logging needs Claude or Gemini. Get a key at ${provider.site}.",
+            helperMaxLines: 3,
+          ),
         ),
       ]),
       if (Platform.isAndroid)
@@ -284,7 +302,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ],
         ),
-        Text('A JSON backup of your meals, saved foods, favorites and profile. Your API key is not included.', style: context.type.labelMedium),
+        Text('A JSON backup of your meals, saved foods, favorites and profile. Your API keys are not included.', style: context.type.labelMedium),
       ]),
       AppCard(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),

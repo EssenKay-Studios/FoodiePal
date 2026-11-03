@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import 'claude.dart';
+import 'ai.dart';
 import 'db.dart';
 import 'log_meal.dart';
 import 'ui.dart';
@@ -365,7 +365,7 @@ class _DayHomeState extends State<_DayHome> with DiaryData {
   }
 
   Future<void> _getVerdict() async {
-    if (!await ensureClaudeKey(context)) return;
+    if (!await ensureAiKey(context)) return;
     setState(() => loadingVerdict = true);
     try {
       final v = await dayVerdict(entries, date == dayKey(DateTime.now()));
