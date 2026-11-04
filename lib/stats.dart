@@ -297,6 +297,7 @@ class _PeriodState extends State<_Period> with DiaryData {
                 _macroRow('Protein', summary.protein, Prefs.proteinGoal, c.protein),
                 _macroRow('Carbs', summary.carbs, Prefs.carbGoal, c.carbs),
                 _macroRow('Fat', summary.fat, Prefs.fatGoal, c.fat),
+                _macroRow('Fibre', summary.fibre, Prefs.fibreGoal, c.fibre),
               ],
             ),
           ),
@@ -346,7 +347,7 @@ class _PeriodState extends State<_Period> with DiaryData {
     final macros = widget.macros;
     final day = widget.range == 0;
     final axis = context.type.bodySmall?.copyWith(fontFeatures: tabular);
-    double value(_Bar b) => b.entry == null ? 0 : (macros ? b.entry!.protein + b.entry!.carbs + b.entry!.fat : b.entry!.kcal);
+    double value(_Bar b) => b.entry == null ? 0 : (macros ? b.entry!.protein + b.entry!.carbs + b.entry!.fat + b.entry!.fibre : b.entry!.kcal);
     final goal = !macros && !day ? Prefs.kcalGoal : null;
     // Fits the tallest bar on every range and device, in at most four gridlines.
     final peak = [macros ? 100.0 : 500.0, ...bars.map(value)].reduce(max) * 1.15;
@@ -357,7 +358,7 @@ class _PeriodState extends State<_Period> with DiaryData {
     final showValues = widget.range < 2;
     // Macros always stack by macro; calories over a week, month or year stack by meal.
     List<(double, Color)>? stack(_Bar b) => macros
-        ? (b.entry == null ? null : [(b.entry!.protein, c.protein), (b.entry!.carbs, c.carbs), (b.entry!.fat, c.fat)])
+        ? (b.entry == null ? null : [(b.entry!.protein, c.protein), (b.entry!.carbs, c.carbs), (b.entry!.fat, c.fat), (b.entry!.fibre, c.fibre)])
         : (day ? null : [for (final m in meals) (b.byMeal[m] ?? 0, c.meal(m))]);
     // On Day, the chosen meal stands out; the rest step back.
     Color tone(Color? color, int i) => (color ?? c.green).withValues(alpha: day && i != (selected ?? 0) ? 0.35 : 1);

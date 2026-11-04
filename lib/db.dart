@@ -10,7 +10,7 @@ String dayKey(DateTime d) => d.toIso8601String().substring(0, 10);
 class Entry {
   final int? id;
   final String date, meal, name;
-  final double grams, kcal, protein, carbs, fat;
+  final double grams, kcal, protein, carbs, fat, fibre;
 
   /// Set on foods logged together as a meal: that logging's id, and the meal's name.
   final String? group, groupName;
@@ -25,6 +25,7 @@ class Entry {
     required this.protein,
     required this.carbs,
     required this.fat,
+    this.fibre = 0,
     this.group,
     this.groupName,
   });
@@ -39,6 +40,7 @@ class Entry {
     protein: (m['protein'] as num).toDouble(),
     carbs: (m['carbs'] as num).toDouble(),
     fat: (m['fat'] as num).toDouble(),
+    fibre: (m['fibre'] as num? ?? 0).toDouble(),
     group: m['grp'] as String?,
     groupName: m['grp_name'] as String?,
   );
@@ -52,6 +54,7 @@ class Entry {
     'protein': protein,
     'carbs': carbs,
     'fat': fat,
+    'fibre': fibre,
     'grp': group,
     'grp_name': groupName,
   };
@@ -63,10 +66,11 @@ class Entry {
     'p': protein * 100 / grams,
     'c': carbs * 100 / grams,
     'f': fat * 100 / grams,
+    'fi': fibre * 100 / grams,
     's': {'your portion': grams},
   };
 
-  List<String> get macros => ['Protein ${protein.round()} g', 'Carbs ${carbs.round()} g', 'Fat ${fat.round()} g'];
+  List<String> get macros => ['Protein ${protein.round()} g', 'Carbs ${carbs.round()} g', 'Fat ${fat.round()} g', 'Fibre ${fibreText(fibre)} g'];
 
   Entry scaledBy(double r) => Entry(
     date: date,
@@ -77,6 +81,7 @@ class Entry {
     protein: protein * r,
     carbs: carbs * r,
     fat: fat * r,
+    fibre: fibre * r,
     group: group,
     groupName: groupName,
   );
@@ -92,13 +97,14 @@ class Entry {
       protein: protein * r,
       carbs: carbs * r,
       fat: fat * r,
+      fibre: fibre * r,
       group: group,
       groupName: groupName,
     );
   }
 
   static Entry total(String date, List<Entry> list) => list.fold(
-    Entry(date: date, name: 'Total', grams: 0, kcal: 0, protein: 0, carbs: 0, fat: 0),
+    Entry(date: date, name: 'Total', grams: 0, kcal: 0, protein: 0, carbs: 0, fat: 0, fibre: 0),
     (a, e) => Entry(
       date: date,
       name: 'Total',
@@ -107,9 +113,13 @@ class Entry {
       protein: a.protein + e.protein,
       carbs: a.carbs + e.carbs,
       fat: a.fat + e.fat,
+      fibre: a.fibre + e.fibre,
     ),
   );
 }
+
+/// Fibre comes in small amounts, so it keeps a decimal below 10 g.
+String fibreText(double g) => g >= 10 ? '${g.round()}' : g.toStringAsFixed(1).replaceFirst(RegExp(r'\.0$'), '');
 
 const meals = ['Breakfast', 'Lunch', 'Snacks', 'Dinner'];
 
@@ -165,10 +175,10 @@ class Db {
 
   static Future<Database> get _d async => _db ??= await openDatabase(
     join(await getDatabasesPath(), 'diary.db'),
-    version: 5,
+    version: 6,
     onCreate: (db, _) async {
       await db.execute(
-        'CREATE TABLE entries(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, meal TEXT, name TEXT, grams REAL, kcal REAL, protein REAL, carbs REAL, fat REAL, grp TEXT, grp_name TEXT)',
+        'CREATE TABLE entries(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, meal TEXT, name TEXT, grams REAL, kcal REAL, protein REAL, carbs REAL, fat REAL, grp TEXT, grp_name TEXT, fibre REAL NOT NULL DEFAULT 0)',
       );
       await db.execute(_createSaved);
       await db.execute(_createFavorites);
@@ -197,13 +207,14 @@ class Db {
           await db.delete('saved_foods', where: 'id = ?', whereArgs: [row['id']]);
         }
       }
+      if (from < 6) await db.execute('ALTER TABLE entries ADD COLUMN fibre REAL NOT NULL DEFAULT 0');
     },
   );
 
   static Map<String, Object?> _favoriteRow(Map<String, dynamic> food) => {
     'name': food['n'],
     'food': jsonEncode({
-      for (final k in ['n', 'k', 'p', 'c', 'f', 's']) k: food[k],
+      for (final k in ['n', 'k', 'p', 'c', 'f', 'fi', 's']) k: food[k],
     }),
   };
 
@@ -280,7 +291,7 @@ class Db {
   }
 
   static Future<List<Entry>> recent() async => (await (await _d).rawQuery(
-    "SELECT '' date, name, grams, kcal, protein, carbs, fat FROM entries GROUP BY lower(name) ORDER BY MAX(id) DESC LIMIT 30",
+    "SELECT '' date, name, grams, kcal, protein, carbs, fat, fibre FROM entries GROUP BY lower(name) ORDER BY MAX(id) DESC LIMIT 30",
   )).map(Entry.fromMap).toList();
 
   static Future<void> deleteSavedFood(int id) async {
@@ -351,7 +362,7 @@ class Db {
   }
 
   static Future<List<Entry>> dailyTotals(String from, String to) async => (await (await _d).rawQuery(
-    'SELECT date, SUM(kcal) kcal, SUM(protein) protein, SUM(carbs) carbs, SUM(fat) fat FROM entries WHERE date BETWEEN ? AND ? GROUP BY date',
+    'SELECT date, SUM(kcal) kcal, SUM(protein) protein, SUM(carbs) carbs, SUM(fat) fat, SUM(fibre) fibre FROM entries WHERE date BETWEEN ? AND ? GROUP BY date',
     [from, to],
   )).map(Entry.fromMap).toList();
 }
@@ -360,7 +371,7 @@ class Prefs {
   static late SharedPreferences p;
   // What a backup holds. The API key is a secret, so it stays on the device.
   static const textKeys = ['name', 'height', 'weight', 'age', 'sex', 'activity', 'goal', 'theme'];
-  static const goalKeys = ['kcalGoal', 'proteinGoal'];
+  static const goalKeys = ['kcalGoal', 'proteinGoal', 'fibreGoal'];
 
   static Future<void> restore(Map<String, dynamic> settings) async {
     for (final k in textKeys) {
@@ -378,6 +389,8 @@ class Prefs {
   static double get proteinGoal => p.getDouble('proteinGoal') ?? 100;
   // Split from the calorie goal: 25% of energy from fat, the rest after protein from carbs.
   static double get fatGoal => kcalGoal * 0.25 / 9;
+  // The usual guidance is about 14 g of fibre per 1,000 kcal, unless a goal is set.
+  static double get fibreGoal => p.getDouble('fibreGoal') ?? (kcalGoal * 14 / 1000).roundToDouble();
   static double get carbGoal => ((kcalGoal * 0.75 - proteinGoal * 4) / 4).clamp(0, double.infinity);
   static final themeMode = ValueNotifier(ThemeMode.values.byName(p.getString('theme') ?? 'system'));
 }
