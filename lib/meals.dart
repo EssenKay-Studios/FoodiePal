@@ -102,6 +102,7 @@ class _DayLogState extends State<DayLog> with DiaryData {
               ],
             ],
           ),
+          if (items.isNotEmpty) ...[const SizedBox(height: 6), MacroLine(Entry.total('', items))],
           MealLog(items),
           if (items.isNotEmpty && !widget.embedded)
             Align(
