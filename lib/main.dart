@@ -18,6 +18,7 @@ void main() async {
   Prefs.p = await SharedPreferences.getInstance();
   await Db.loadFavoriteNames();
   if (Platform.isAndroid) await Workmanager().initialize(healthSyncDispatcher);
+  HealthSync.schedule();
   runApp(const App());
 }
 
@@ -54,6 +55,7 @@ class _AppState extends State<App> with WidgetsBindingObserver {
       away = true;
       HealthSync.schedule();
     }
+    if (state == AppLifecycleState.resumed) HealthSync.schedule();
     if (state == AppLifecycleState.resumed && away) {
       away = false;
       if (App.keepPlace) {
