@@ -367,10 +367,22 @@ class Db {
   )).map(Entry.fromMap).toList();
 }
 
+enum AiProvider {
+  claude('Claude', 'apiKey', 'sk-ant-...', 'console.anthropic.com', true),
+  gemini('Gemini', 'geminiKey', 'AIza...', 'aistudio.google.com/apikey', true),
+  deepseek('DeepSeek', 'deepseekKey', 'sk-...', 'platform.deepseek.com', false);
+
+  final String label, prefKey, hint, site;
+
+  /// Whether it can read a photo of a meal.
+  final bool vision;
+  const AiProvider(this.label, this.prefKey, this.hint, this.site, this.vision);
+}
+
 class Prefs {
   static late SharedPreferences p;
   // What a backup holds. The API key is a secret, so it stays on the device.
-  static const textKeys = ['name', 'height', 'weight', 'age', 'sex', 'activity', 'goal', 'theme'];
+  static const textKeys = ['name', 'height', 'weight', 'age', 'sex', 'activity', 'goal', 'theme', 'aiProvider'];
   static const goalKeys = ['kcalGoal', 'proteinGoal', 'fibreGoal'];
 
   static Future<void> restore(Map<String, dynamic> settings) async {
@@ -384,7 +396,9 @@ class Prefs {
     }
   }
 
-  static String get apiKey => p.getString('apiKey') ?? '';
+  /// Which AI service reads photos and writes insights.
+  static AiProvider get provider => AiProvider.values.firstWhere((a) => a.name == p.getString('aiProvider'), orElse: () => AiProvider.claude);
+  static String get apiKey => p.getString(provider.prefKey) ?? '';
   static double get kcalGoal => p.getDouble('kcalGoal') ?? 2000;
   static double get proteinGoal => p.getDouble('proteinGoal') ?? 100;
   // Split from the calorie goal: 25% of energy from fat, the rest after protein from carbs.

@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
-import 'claude.dart';
+import 'ai.dart';
 import 'db.dart';
 import 'main.dart';
 import 'review.dart';
@@ -82,23 +82,27 @@ Entry _entry(Map<String, dynamic> f, String meal, num grams) => Entry(
   fibre: (f['fi'] as num? ?? 0).toDouble(),
 ).scaled(grams.toDouble());
 
-/// Photo logging and insights need a Claude API key; asks for one if missing.
-Future<bool> ensureClaudeKey(BuildContext context) async {
+/// Photo logging and insights need an API key for the chosen AI provider; asks for one if missing.
+Future<bool> ensureAiKey(BuildContext context) async {
   if (Prefs.apiKey.isNotEmpty) return true;
+  final provider = Prefs.provider;
   final key = TextEditingController();
   final saved = await showDialog<bool>(
     context: context,
     builder: (c) => AlertDialog(
-      title: const Text('Set up Claude API key'),
+      title: Text('Set up ${provider.label} API key'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Text('Photo logging and daily insights use Claude. Paste your API key from console.anthropic.com. You can change it later in Profile.'),
+          Text(
+            'Photo logging and daily insights use ${provider.label}. Paste your API key from ${provider.site}. '
+            'You can change it, or pick another provider, later in Profile.',
+          ),
           const SizedBox(height: 12),
           TextField(
             controller: key,
             obscureText: true,
-            decoration: const InputDecoration(hintText: 'sk-ant-...'),
+            decoration: InputDecoration(hintText: provider.hint),
           ),
         ],
       ),
@@ -108,7 +112,7 @@ Future<bool> ensureClaudeKey(BuildContext context) async {
       ],
     ),
   );
-  if (saved == true) await Prefs.p.setString('apiKey', key.text.trim());
+  if (saved == true) await Prefs.p.setString(provider.prefKey, key.text.trim());
   return saved == true;
 }
 
@@ -210,7 +214,11 @@ class _LogMealScreenState extends State<LogMealScreen> with DiaryData {
   }
 
   Future<void> _photo() async {
-    if (!await ensureClaudeKey(context) || !mounted) return;
+    if (!Prefs.provider.vision) {
+      _toast("${Prefs.provider.label} can't read photos. Pick Claude or Gemini in Profile.");
+      return;
+    }
+    if (!await ensureAiKey(context) || !mounted) return;
     final source = await showModalBottomSheet<ImageSource>(
       context: context,
       showDragHandle: true,
