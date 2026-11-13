@@ -3,7 +3,7 @@
 
 usage: build_foods.py <surveyDownload.json> <sr_legacy.json> <INDB.xlsx> <ifct_regional.json> <off_india.jsonl|-> <assets dir> [foundation.json]
 Every food carries 'fi', its dietary fibre in g per 100 g (omitted only when the source has no value). Pass - for the
-Open Food Facts file to leave assets/foods_off.json as it is.
+Open Food Facts file to leave assets/foods_off.json as it is. Open Food Facts products without a fibre value are left out.
 Sources: USDA FoodData Central (FNDDS 2021-2023, SR Legacy, Foundation Foods; CC0) and
 Indian Nutrient Databank (github.com/lindsayjaacks/Indian-Nutrient-Databank-INDB-) and
 IFCT 2017, NIN (github.com/nithyamani/IndianFoodComposition). Those two carry no redistribution licence.
@@ -82,7 +82,37 @@ def build_usda(survey, legacy, foundation=()):
             amount = p.get('amount') or 1
             add_portion(portions, p.get('modifier') or p.get('portionDescription'), (p.get('gramWeight') or 0) / amount)
         keep(usda_food(x, x['description'], portions))
-    return out
+    return fill_fibre(out)
+
+
+ANIMAL = re.compile(r'liver|pork|beef|bacon|lamb|veal|fish|seal,|walrus|moose|caribou|whale|chicken|turkey|egg|cheese|ham\b|sausage|salmon|shrimp|jerky|meat|oil|lard|tallow|bone|duck|goose|venison|deer|elk|bear|rabbit', re.I)
+
+
+def head(name):
+    return name.split(',')[0].strip().lower()
+
+
+def fill_fibre(foods):
+    """SR Legacy has no fibre analysis for some foods. Take it from the closest same-named food that has one
+    (scaled by carbohydrate), call animal foods and anything with almost no carbohydrate fibre-free (fibre is part
+    of carbohydrate), and drop the rest rather than let an unknown show as 0 g."""
+    known = {}
+    for f in foods:
+        if 'fi' in f and f['c'] > 0.5:
+            known.setdefault(head(f['n']), []).append(f)
+    kept = []
+    for f in foods:
+        if 'fi' not in f:
+            if f['c'] <= 0.5 or ANIMAL.search(f['n']):
+                f['fi'] = 0
+            else:
+                sibs = [g for g in known.get(head(f['n']), []) if abs(g['k'] - f['k']) <= max(0.25 * f['k'], 8) and abs(g['c'] - f['c']) <= max(0.25 * f['c'], 3)]
+                if not sibs:
+                    continue
+                g = min(sibs, key=lambda g: abs(g['k'] - f['k']) + abs(g['c'] - f['c']))
+                f['fi'] = num(min(g['fi'] * f['c'] / g['c'], f['c']))
+        kept.append(f)
+    return kept
 
 
 def plausible(r):
@@ -177,9 +207,13 @@ def build_off(path):
         seen.add(label.lower())
         food = {'n': label, 'k': num(kcal), 'p': num(protein), 'c': num(carbs), 'f': num(fat), 's': {'serving': num(serving)} if 1 <= serving <= 1000 and serving != 100 else {}}
         try:
-            food['fi'] = num(float(x['fiber_100g']))
+            fibre = float(x['fiber_100g'])
         except (KeyError, TypeError, ValueError):
-            pass
+            fibre = 0 if carbs <= 0.5 else None
+        # Open Food Facts is crowd-sourced, and Indian labels often leave fibre out: skip those rather than show 0 g.
+        if fibre is None or not 0 <= fibre <= carbs + 0.5:
+            continue
+        food['fi'] = num(fibre)
         out.append(food)
     return out
 
