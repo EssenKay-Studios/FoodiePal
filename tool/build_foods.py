@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Builds assets/foods_usda.json and assets/foods_indb.json. Needs openpyxl.
 
-usage: build_foods.py <surveyDownload.json> <sr_legacy.json> <INDB.xlsx> <ifct_regional.json> <off_india.jsonl> <assets dir>
-Sources: USDA FoodData Central (FNDDS 2021-2023, SR Legacy; CC0) and
+usage: build_foods.py <surveyDownload.json> <sr_legacy.json> <INDB.xlsx> <ifct_regional.json> <off_india.jsonl|-> <assets dir> [foundation.json]
+Every food carries 'fi', its dietary fibre in g per 100 g (omitted only when the source has no value). Pass - for the
+Open Food Facts file to leave assets/foods_off.json as it is.
+Sources: USDA FoodData Central (FNDDS 2021-2023, SR Legacy, Foundation Foods; CC0) and
 Indian Nutrient Databank (github.com/lindsayjaacks/Indian-Nutrient-Databank-INDB-) and
 IFCT 2017, NIN (github.com/nithyamani/IndianFoodComposition). Those two carry no redistribution licence.
 Open Food Facts (ODbL), filtered to products sold in India.
@@ -36,13 +38,19 @@ def add_portion(portions, label, grams):
 
 
 def usda_food(x, name, portions):
-    n = {str(a['nutrient'].get('number')): a.get('amount') for a in x['foodNutrients']}
+    n = {str(a['nutrient'].get('number')): a.get('amount') for a in x['foodNutrients'] if a.get('nutrient')}
+    # Foundation Foods list energy by Atwater factors (957 general, 958 specific) rather than 208.
+    if n.get('208') is None:
+        n['208'] = n.get('957') if n.get('957') is not None else n.get('958')
     if n.get('208') is None:
         return None
-    return {'n': name, 'k': num(n['208']), 'p': num(n.get('203') or 0), 'c': num(n.get('205') or 0), 'f': num(n.get('204') or 0), 's': portions}
+    food = {'n': name, 'k': num(n['208']), 'p': num(n.get('203') or 0), 'c': num(n.get('205') or 0), 'f': num(n.get('204') or 0), 's': portions}
+    if n.get('291') is not None:
+        food['fi'] = num(n['291'])
+    return food
 
 
-def build_usda(survey, legacy):
+def build_usda(survey, legacy, foundation=()):
     out, seen = [], set()
 
     def keep(food):
@@ -60,6 +68,14 @@ def build_usda(survey, legacy):
         keep(usda_food(x, name, portions))
     for x in legacy:
         if x['foodCategory']['description'] == 'Baby Foods':
+            continue
+        portions = {}
+        for p in x.get('foodPortions', []):
+            amount = p.get('amount') or 1
+            add_portion(portions, p.get('modifier') or p.get('portionDescription'), (p.get('gramWeight') or 0) / amount)
+        keep(usda_food(x, x['description'], portions))
+    for x in foundation:
+        if not x:
             continue
         portions = {}
         for p in x.get('foodPortions', []):
@@ -105,6 +121,7 @@ def build_indb(path):
             'n': re.sub(r'\s+', ' ', r['food_name']).strip(),
             'k': num(r['energy_kcal']), 'p': num(r['protein_g']), 'c': num(r['carb_g']), 'f': num(r['fat_g']),
             's': {str(r['servings_unit']).strip(): num(grams)},
+            **({'fi': num(r['fibre_g'])} if r.get('fibre_g') is not None else {}),
         })
     return out, dropped
 
@@ -129,7 +146,10 @@ def build_ifct(path):
             name += ' (uncooked)'
         names = x.get('regionalNames') or {}
         aliases = {v.strip() for k, v in names.items() if k not in ('Scientific Name', 'Common Name') and isinstance(v, str)}
-        out.append({'n': name, 'k': num(kcal), 'p': num(protein), 'c': num(carbs), 'f': num(fat), 's': {}, 'a': ' '.join(sorted(aliases))})
+        food = {'n': name, 'k': num(kcal), 'p': num(protein), 'c': num(carbs), 'f': num(fat), 's': {}, 'a': ' '.join(sorted(aliases))}
+        # Blank fibre in IFCT means none: eggs, meat, milk, jaggery.
+        food['fi'] = num(value('fibtg'))
+        out.append(food)
     return out
 
 
@@ -155,15 +175,24 @@ def build_off(path):
         if label.lower() in seen:
             continue
         seen.add(label.lower())
-        out.append({'n': label, 'k': num(kcal), 'p': num(protein), 'c': num(carbs), 'f': num(fat), 's': {'serving': num(serving)} if 1 <= serving <= 1000 and serving != 100 else {}})
+        food = {'n': label, 'k': num(kcal), 'p': num(protein), 'c': num(carbs), 'f': num(fat), 's': {'serving': num(serving)} if 1 <= serving <= 1000 and serving != 100 else {}}
+        try:
+            food['fi'] = num(float(x['fiber_100g']))
+        except (KeyError, TypeError, ValueError):
+            pass
+        out.append(food)
     return out
 
 
-def main(survey, legacy, indb, ifct, off, assets):
-    usda = build_usda(json.load(open(survey))['SurveyFoods'], json.load(open(legacy))['SRLegacyFoods'])
+def main(survey, legacy, indb, ifct, off, assets, foundation=None):
+    extra = json.load(open(foundation))['FoundationFoods'] if foundation else []
+    usda = build_usda(json.load(open(survey))['SurveyFoods'], json.load(open(legacy))['SRLegacyFoods'], extra)
     indian, dropped = build_indb(indb)
-    for name, data in (('foods_usda.json', usda), ('foods_indb.json', indian), ('foods_ifct.json', build_ifct(ifct)), ('foods_off.json', build_off(off))):
-        print(name, len(data))
+    builds = [('foods_usda.json', usda), ('foods_indb.json', indian), ('foods_ifct.json', build_ifct(ifct))]
+    if off != '-':
+        builds.append(('foods_off.json', build_off(off)))
+    for name, data in builds:
+        print(name, len(data), 'with fibre', sum('fi' in f for f in data))
         json.dump(data, open(f'{assets}/{name}', 'w'), separators=(',', ':'), ensure_ascii=False)
     print(f'usda {len(usda)} indb kept {len(indian)} dropped {dropped}')
 

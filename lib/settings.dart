@@ -53,7 +53,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await HealthSync.disable();
     } else {
       App.keepPlace = true;
-      final problem = await HealthSync.enable();
+      final problem = await HealthSync.enable().whenComplete(() => App.keepPlace = false);
       if (problem != null && mounted) showToast(context, problem);
     }
     if (mounted) setState(() {});
@@ -70,12 +70,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (saved != null && mounted) showToast(context, 'Data exported');
     } catch (_) {
       if (mounted) showToast(context, 'Could not export your data');
+    } finally {
+      App.keepPlace = false;
     }
   }
 
   Future<void> _import() async {
     App.keepPlace = true;
     final picked = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: const ['json']);
+    App.keepPlace = false;
     if (picked.isEmpty || !mounted) return;
     final replace = await showDialog<bool>(
       context: context,
