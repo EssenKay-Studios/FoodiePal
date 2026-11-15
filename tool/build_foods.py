@@ -95,7 +95,7 @@ def head(name):
 def fill_fibre(foods):
     """SR Legacy has no fibre analysis for some foods. Take it from the closest same-named food that has one
     (scaled by carbohydrate), call animal foods and anything with almost no carbohydrate fibre-free (fibre is part
-    of carbohydrate), and drop the rest rather than let an unknown show as 0 g."""
+    of carbohydrate). Foods with no usable match are kept without a fibre value (the app shows them as 0 g)."""
     known = {}
     for f in foods:
         if 'fi' in f and f['c'] > 0.5:
@@ -108,6 +108,7 @@ def fill_fibre(foods):
             else:
                 sibs = [g for g in known.get(head(f['n']), []) if abs(g['k'] - f['k']) <= max(0.25 * f['k'], 8) and abs(g['c'] - f['c']) <= max(0.25 * f['c'], 3)]
                 if not sibs:
+                    kept.append(f)
                     continue
                 g = min(sibs, key=lambda g: abs(g['k'] - f['k']) + abs(g['c'] - f['c']))
                 f['fi'] = num(min(g['fi'] * f['c'] / g['c'], f['c']))
@@ -210,12 +211,46 @@ def build_off(path):
             fibre = float(x['fiber_100g'])
         except (KeyError, TypeError, ValueError):
             fibre = 0 if carbs <= 0.5 else None
-        # Open Food Facts is crowd-sourced, and Indian labels often leave fibre out: skip those rather than show 0 g.
-        if fibre is None or not 0 <= fibre <= carbs + 0.5:
-            continue
-        food['fi'] = num(fibre)
+        # Open Food Facts is crowd-sourced and Indian labels often leave fibre out: keep the product anyway and
+        # leave fibre off when it is missing or impossible (more than the carbohydrate); fill_off_fibre tries next.
+        if fibre is not None and 0 <= fibre <= carbs + 0.5:
+            food['fi'] = num(fibre)
         out.append(food)
     return out
+
+
+STOP = {'with', 'and', 'the', 'ready', 'instant', 'fresh', 'pack', 'mix', 'flavour', 'flavor', 'classic', 'original', 'special', 'plain', 'free', 'from'}
+
+
+def words(name):
+    return {w for w in re.findall('[a-z]{4,}', name.lower()) if w not in STOP}
+
+
+def fill_off_fibre(products, reference):
+    """For packaged products that don't declare fibre, borrow it from the closest lab-analysed food: same food
+    word in the name and nearly the same calories, protein, carbohydrate and fat, scaled by carbohydrate."""
+    refs = [(words(r['n']), r) for r in reference if 'fi' in r and r['c'] > 0.5]
+    filled = 0
+    for f in products:
+        if 'fi' in f:
+            continue
+        if f['c'] <= 0.5:
+            f['fi'] = 0
+            continue
+        mine, best, score = words(f['n']), None, None
+        for w, r in refs:
+            if not mine & w:
+                continue
+            if abs(r['k'] - f['k']) > max(0.15 * f['k'], 12) or abs(r['c'] - f['c']) > max(0.2 * f['c'], 4) \
+                    or abs(r['p'] - f['p']) > max(0.25 * f['p'], 2.5) or abs(r['f'] - f['f']) > max(0.25 * f['f'], 2.5):
+                continue
+            d = abs(r['k'] - f['k']) / max(f['k'], 1) + abs(r['c'] - f['c']) / max(f['c'], 1) + abs(r['p'] - f['p']) / max(f['p'], 1) + abs(r['f'] - f['f']) / max(f['f'], 1) - len(mine & w)
+            if score is None or d < score:
+                best, score = r, d
+        if best:
+            f['fi'] = num(min(best['fi'] * f['c'] / best['c'], f['c']))
+            filled += 1
+    return filled
 
 
 def main(survey, legacy, indb, ifct, off, assets, foundation=None):
@@ -224,7 +259,10 @@ def main(survey, legacy, indb, ifct, off, assets, foundation=None):
     indian, dropped = build_indb(indb)
     builds = [('foods_usda.json', usda), ('foods_indb.json', indian), ('foods_ifct.json', build_ifct(ifct))]
     if off != '-':
-        builds.append(('foods_off.json', build_off(off)))
+        products = build_off(off)
+        reference = usda + indian + builds[2][1] + json.load(open(f'{assets}/foods.json'))
+        print('off fibre filled from lab foods:', fill_off_fibre(products, reference))
+        builds.append(('foods_off.json', products))
     for name, data in builds:
         print(name, len(data), 'with fibre', sum('fi' in f for f in data))
         json.dump(data, open(f'{assets}/{name}', 'w'), separators=(',', ':'), ensure_ascii=False)
