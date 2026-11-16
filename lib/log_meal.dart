@@ -237,7 +237,34 @@ class _LogMealScreenState extends State<LogMealScreen> with DiaryData {
     final img = await ImagePicker().pickImage(source: source, maxWidth: 1280, imageQuality: 80).whenComplete(() => App.keepPlace = false);
     if (img == null) return;
     final bytes = await img.readAsBytes();
-    _estimate(() => estimateFoods(dayKey(selectedDay.value), meal, bytes));
+    if (!mounted) return;
+    final note = await _askNote();
+    if (note == null || !mounted) return;
+    _estimate(() => estimateFoods(dayKey(selectedDay.value), meal, bytes, note: note));
+  }
+
+  /// Lets the person add context the photo can't show. Null means they backed out; empty means no note.
+  Future<String?> _askNote() {
+    final controller = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Anything to add?'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          minLines: 1,
+          maxLines: 3,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: const InputDecoration(hintText: 'e.g. tea with no sugar, 130 g rice (weighed)'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(c, ''), child: const Text('Skip')),
+          TextButton(onPressed: () => Navigator.pop(c, controller.text), child: const Text('Identify')),
+        ],
+      ),
+    );
   }
 
   Widget _foodRow(Map<String, dynamic> f) {

@@ -145,9 +145,14 @@ Future<String> _askDeepseek(String text, Map<String, dynamic>? schema) async {
 
 double _grams(Object? v) => (v as num?)?.toDouble() ?? 0;
 
-Future<List<Entry>> estimateFoods(String date, String meal, Uint8List image) async {
+/// [note] is the person's own context for the photo, such as "tea, no sugar" or "130 g rice, weighed".
+Future<List<Entry>> estimateFoods(String date, String meal, Uint8List image, {String note = ''}) async {
+  final context = note.trim();
   final out = await _ask(
-    'Identify each food in this photo, estimate its portion in grams, and its calories, macros and fibre (g) for that portion.',
+    'Identify every food and drink in this photo, one item each, and give its portion in grams plus calories, protein, carbs, fat and fibre (g) for that portion.\n'
+    'Photos make food look bigger than it is, and estimates from them usually run high. Judge portions as an ordinary home-served amount and do not round up: '
+    'a cooked-rice serving is typically 100-150 g, a roti about 30-40 g, a cup of tea or coffee about 150-200 ml.\n'
+    '${context.isEmpty ? '' : 'The person says: "$context". Treat this as accurate. Use any weight or quantity they give exactly as stated, and reflect anything they say they left out or added (no sugar, extra ghee, and so on) in the calories and macros.'}',
     image: image,
     schema: _itemsSchema,
   );
