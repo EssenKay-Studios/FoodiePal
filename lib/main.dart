@@ -36,6 +36,9 @@ class _AppState extends State<App> with WidgetsBindingObserver {
   int session = 0;
   bool away = false;
 
+  /// [App.keepPlace] as it stood when the app went to the background, so it covers that one trip only.
+  bool keepThisTrip = false;
+
   @override
   void initState() {
     super.initState();
@@ -53,13 +56,16 @@ class _AppState extends State<App> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
       away = true;
+      // Only the trip that follows a picker or permission screen keeps its place; a flag left over from one that never left the app must not.
+      keepThisTrip = App.keepPlace;
+      App.keepPlace = false;
       HealthSync.schedule();
     }
     if (state == AppLifecycleState.resumed) HealthSync.schedule();
     if (state == AppLifecycleState.resumed && away) {
       away = false;
-      if (App.keepPlace) {
-        App.keepPlace = false;
+      if (keepThisTrip) {
+        keepThisTrip = false;
         return;
       }
       selectedDay.value = dateOnly(DateTime.now());
@@ -101,6 +107,8 @@ class _SplashState extends State<Splash> with SingleTickerProviderStateMixin {
   }
 
   Future<void> _start() async {
+    // However the app was opened, it opens on today.
+    selectedDay.value = dateOnly(DateTime.now());
     final load = loadFoods().then((_) => loaded = true);
     await logo.forward();
     if (!mounted) return;
